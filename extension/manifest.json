@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Now Playing Widget",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Connects YouTube Music, and other sites you choose, to the Now Playing taskbar widget.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqTiGRMixLtuKc0oBa/s2WZYH0j62aMvYc5dvLfi3JJKwP7OBz/IJpxHSyxnMwbqgLSebQ+D4fPARJp5uuyD1FpA5lU+nfPM/r+C4V2LHLH2CrY9EFAnL8QKPbVjNh/VTrHD2OuvPEJjZHeQRIqpS6t9sRCpI+N52dawNuVTqemVvjlNdZjbYjIh9dRoKXyGLLpacrFSDJyycNr7t/MoQqvEuIW7rp/dUZP2p1F1hHFSn4PUdk8L+e+/FzqQyHH1jSdqiPiJiCsqx8wpkI2U1TwVDX/ilgQhWb9b9xmGlpxJ/2P1th2zncahdRKPlCqqfM9p4omtFZWJJD6WdMqZnVwIDAQAB",
   "minimum_chrome_version": "120",

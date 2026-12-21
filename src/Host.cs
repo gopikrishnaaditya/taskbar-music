@@ -27,7 +27,7 @@ namespace NowPlayingWidget
             SystemEvents.DisplaySettingsChanged += (s, e) => Refresh("display settings changed");
             WatchScreen();
             // Safety net: whatever blanked it, the widget can't stay blank for long.
-            redraw.Tick += (s, e) => { if (widget != null) widget.Redraw(); };
+            redraw.Tick += (s, e) => { if (widget != null && !widget.IsHidden) widget.Redraw(); };
             redraw.Start();
             timer.Tick += (s, e) => Tick();
             timer.Start();

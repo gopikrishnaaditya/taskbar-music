@@ -11,7 +11,14 @@ let opening = false;
 // ---- Widget connection ---------------------------------------------------------------------
 
 let checking = false;
-const retry = () => { if (sources.size) setTimeout(connectWidget, 3000); };
+let retryDelay = 3000;
+let retryTimer = null;
+const retry = () => {
+  if (!sources.size || retryTimer) return;
+  const delay = retryDelay;
+  retryDelay = Math.min(15000, Math.round(retryDelay * 1.6));
+  retryTimer = setTimeout(() => { retryTimer = null; connectWidget(); }, delay);
+};
 
 async function connectWidget() {
   if (socket || checking) return;
@@ -23,9 +30,11 @@ async function connectWidget() {
     updateBadge();
     return retry();
   }
+  retryDelay = 3000;
+  if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
   const ws = new WebSocket(`ws://${WIDGET}`);
   socket = ws;
-  ws.onopen = () => { show(); updateBadge(); };
+  ws.onopen = () => { retryDelay = 3000; show(); updateBadge(); };
   ws.onmessage = (e) => fromWidget(JSON.parse(e.data));
   ws.onclose = () => {
     if (socket === ws) socket = null;
@@ -105,6 +114,7 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'ytmusic' && port.name !== 'site') return;
   const source = { kind: port.name, state: null, since: 0, ready: false };
   sources.set(port, source);
+  retryDelay = 3000;
   connectWidget();
   port.onMessage.addListener((m) => {
     if (m.type === 'result') return toWidget(m);

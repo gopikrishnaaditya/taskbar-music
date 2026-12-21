@@ -18,6 +18,7 @@ namespace NowPlayingWidget
         const string ExtensionOrigin = "chrome-extension://ebphbibeabkmgpoopjeliffomfdickoi";
         const int MaxMessage = 16 * 1024 * 1024;
 
+        static readonly byte[] PingBytes = Encoding.UTF8.GetBytes("{\"type\":\"ping\"}");
         readonly Dictionary<int, TaskCompletionSource<Dictionary<string, object>>> pending = new Dictionary<int, TaskCompletionSource<Dictionary<string, object>>>();
         readonly SemaphoreSlim sending = new SemaphoreSlim(1);
         readonly DispatcherTimer ping = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
@@ -36,7 +37,7 @@ namespace NowPlayingWidget
         {
             EverLinked = File.Exists(LinkedFile);
             // Regular messages stop the browser from putting the extension to sleep.
-            ping.Tick += async (s, e) => await Send(new Dictionary<string, object> { { "type", "ping" } });
+            ping.Tick += async (s, e) => await SendRaw(PingBytes);
             ping.Start();
             var listener = new HttpListener();
             listener.Prefixes.Add(Address);
@@ -111,7 +112,12 @@ namespace NowPlayingWidget
             }
         }
 
-        async Task Send(Dictionary<string, object> message)
+        Task Send(Dictionary<string, object> message)
+        {
+            return SendRaw(Encoding.UTF8.GetBytes(Json.Write(message)));
+        }
+
+        async Task SendRaw(byte[] payload)
         {
             var ws = socket;
             if (ws == null) return;
@@ -119,7 +125,7 @@ namespace NowPlayingWidget
             try
             {
                 if (ws.State == WebSocketState.Open)
-                    await ws.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Json.Write(message))), WebSocketMessageType.Text, true, CancellationToken.None);
+                    await ws.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Text, true, CancellationToken.None);
             }
             catch (WebSocketException) { }
             catch (ObjectDisposedException) { }

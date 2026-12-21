@@ -6,8 +6,8 @@ using System.Windows.Threading;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly: System.Reflection.AssemblyTitle("Now Playing Widget")]
 [assembly: System.Reflection.AssemblyProduct("Now Playing Widget")]
-[assembly: System.Reflection.AssemblyVersion("1.5.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.5.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.6")]
+[assembly: System.Reflection.AssemblyFileVersion("1.5.6")]
 
 namespace NowPlayingWidget
 {

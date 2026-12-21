@@ -59,6 +59,39 @@ namespace NowPlayingWidget
         [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
 
         [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int Size; public RECT Monitor, Work; public uint Flags; }
+        const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        [ThreadStatic] static StringBuilder exePathBuffer;
+
+        // Cheaply checks a single PID's executable filename without snapshotting all running processes.
+        public static bool ProcessNameEquals(uint pid, string exeName)
+        {
+            IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (h == IntPtr.Zero) return false;
+            try
+            {
+                var sb = exePathBuffer ?? (exePathBuffer = new StringBuilder(260));
+                sb.Clear();
+                int len = sb.Capacity;
+                if (!QueryFullProcessImageName(h, 0, sb, ref len)) return false;
+                int slash = -1;
+                for (int i = len - 1; i >= 0; i--)
+                {
+                    if (sb[i] == '\\' || sb[i] == '/') { slash = i; break; }
+                }
+                int start = slash + 1;
+                if (len - start != exeName.Length) return false;
+                for (int i = 0; i < exeName.Length; i++)
+                {
+                    if (char.ToUpperInvariant(sb[start + i]) != char.ToUpperInvariant(exeName[i])) return false;
+                }
+                return true;
+            }
+            finally { CloseHandle(h); }
+        }
+
+        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder exeName, ref int size);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO info);

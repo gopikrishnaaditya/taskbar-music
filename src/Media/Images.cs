@@ -68,18 +68,23 @@ namespace NowPlayingWidget
                     double fx = x * (cells - 1.0) / (width - 1), fy = y * (cells - 1.0) / (height - 1);
                     int x0 = Math.Min((int)fx, cells - 2), y0 = Math.Min((int)fy, cells - 2);
                     double tx = Ease(fx - x0), ty = Ease(fy - y0);
-                    var mixed = new double[3];
-                    for (int c = 0; c < 3; c++)
-                        mixed[c] = (Cell(cell, count, x0, y0, c) * (1 - tx) + Cell(cell, count, x0 + 1, y0, c) * tx) * (1 - ty)
-                                 + (Cell(cell, count, x0, y0 + 1, c) * (1 - tx) + Cell(cell, count, x0 + 1, y0 + 1, c) * tx) * ty;
-                    double grey = mixed[0] * 0.07 + mixed[1] * 0.72 + mixed[2] * 0.21;
+                    double omtX = 1 - tx, omtY = 1 - ty;
+                    double m0 = (Cell(cell, count, x0, y0, 0) * omtX + Cell(cell, count, x0 + 1, y0, 0) * tx) * omtY
+                              + (Cell(cell, count, x0, y0 + 1, 0) * omtX + Cell(cell, count, x0 + 1, y0 + 1, 0) * tx) * ty;
+                    double m1 = (Cell(cell, count, x0, y0, 1) * omtX + Cell(cell, count, x0 + 1, y0, 1) * tx) * omtY
+                              + (Cell(cell, count, x0, y0 + 1, 1) * omtX + Cell(cell, count, x0 + 1, y0 + 1, 1) * tx) * ty;
+                    double m2 = (Cell(cell, count, x0, y0, 2) * omtX + Cell(cell, count, x0 + 1, y0, 2) * tx) * omtY
+                              + (Cell(cell, count, x0, y0 + 1, 2) * omtX + Cell(cell, count, x0 + 1, y0 + 1, 2) * tx) * ty;
+                    double grey = m0 * 0.07 + m1 * 0.72 + m2 * 0.21;
                     // Dark covers would turn grey when mixed with white, so brighten them first.
-                    double lift = Math.Pow(235 / Math.Max(40, Math.Max(mixed[0], Math.Max(mixed[1], mixed[2]))), 0.7);
-                    for (int c = 0; c < 3; c++)
-                    {
-                        double calm = mixed[c] * 0.85 + grey * 0.15;
-                        result[(y * width + x) * 4 + c] = (byte)(light ? Math.Min(255, calm * lift) * 0.52 + 255 * 0.48 : calm * 0.48);
-                    }
+                    double lift = Math.Pow(235 / Math.Max(40, Math.Max(m0, Math.Max(m1, m2))), 0.7);
+                    int idx = (y * width + x) * 4;
+                    double c0 = m0 * 0.85 + grey * 0.15;
+                    double c1 = m1 * 0.85 + grey * 0.15;
+                    double c2 = m2 * 0.85 + grey * 0.15;
+                    result[idx] = (byte)(light ? Math.Min(255, c0 * lift) * 0.52 + 255 * 0.48 : c0 * 0.48);
+                    result[idx + 1] = (byte)(light ? Math.Min(255, c1 * lift) * 0.52 + 255 * 0.48 : c1 * 0.48);
+                    result[idx + 2] = (byte)(light ? Math.Min(255, c2 * lift) * 0.52 + 255 * 0.48 : c2 * 0.48);
                 }
             var wash = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, result, width * 4);
             wash.Freeze();

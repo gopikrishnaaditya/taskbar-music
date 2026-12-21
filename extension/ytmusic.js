@@ -3,10 +3,13 @@
 (() => {
   window.__nowPlayingWidget?.stop();
 
-  const app = () => document.querySelector('ytmusic-app');
-  const player = () => document.querySelector('#movie_player');
-  const video = () => document.querySelector('#movie_player video');
-  const store = () => document.querySelector('#queue')?.queue?.store?.store;
+  let cachedApp = null, cachedPlayer = null, cachedVideo = null, cachedQueue = null, cachedLike = null;
+  const cached = (el, selector) => (el && el.isConnected ? el : document.querySelector(selector));
+  const app = () => (cachedApp = cached(cachedApp, 'ytmusic-app'));
+  const player = () => (cachedPlayer = cached(cachedPlayer, '#movie_player'));
+  const video = () => (cachedVideo = cached(cachedVideo, '#movie_player video'));
+  const store = () => (cachedQueue = cached(cachedQueue, '#queue'))?.queue?.store?.store;
+  const likeElement = () => (cachedLike = cached(cachedLike, 'ytmusic-player-bar ytmusic-like-button-renderer'));
   const text = (t) => (t?.runs ?? []).map((r) => r.text).join('') || t?.simpleText || '';
 
   function find(node, key, out = []) {
@@ -124,14 +127,36 @@
     return r;
   };
 
-  // Just the playing song, for the widget's regular updates (cheaper than the full queue).
-  function currentQueueItem() {
+  // Just the playing song, cached while the track and queue shape stay the same so the 1-second
+  // poll doesn't rebuild and search the whole queue every tick.
+  let cachedItemKey = '';
+  let cachedItem = null;
+
+  function currentQueueItem(videoId) {
     const q = store()?.getState()?.queue;
-    const playing = player()?.getVideoData?.()?.video_id;
+    const itemsLen = q?.items?.length ?? 0;
+    const autoLen = q?.automixItems?.length ?? 0;
+    const sel = q?.selectedItemIndex ?? -1;
+    const key = `${videoId}|${itemsLen}|${autoLen}|${sel}`;
+    if (key === cachedItemKey) return cachedItem;
     const unwrap = (raw) => raw?.playlistPanelVideoRenderer ?? raw?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
-    const list = [...(q?.items ?? []), ...(q?.automixItems ?? [])];
-    const i = list.map(unwrap).find((x) => x?.videoId === playing) ?? unwrap(list[q?.selectedItemIndex]);
-    return i && { title: text(i.title), subtitle: text(i.longBylineText).split(' • ')[0], art: art(i.thumbnail) };
+    let found = null;
+    const selected = unwrap((sel >= 0 && sel < itemsLen ? q.items[sel] : q?.automixItems?.[sel - itemsLen]));
+    if (selected?.videoId === videoId) found = selected;
+    else {
+      for (const list of [q?.items, q?.automixItems]) {
+        if (!list) continue;
+        for (let idx = 0; idx < list.length; idx++) {
+          const x = unwrap(list[idx]);
+          if (x?.videoId === videoId) { found = x; break; }
+        }
+        if (found) break;
+      }
+    }
+    const i = found ?? selected;
+    cachedItemKey = key;
+    cachedItem = i ? { title: text(i.title), subtitle: text(i.longBylineText).split(' • ')[0], art: art(i.thumbnail) } : null;
+    return cachedItem;
   }
 
   function queueItems() {
@@ -228,18 +253,34 @@
   // ---- Telling the widget what is playing ---------------------------------------------------
 
   const send = (message) => document.dispatchEvent(new CustomEvent('npw-from-page', { detail: JSON.stringify(message) }));
-  let last = '';
+  let last = null;
   let sent = { position: 0, playing: false, at: 0 };
+
+  function sameState(a, b) {
+    return !!b
+      && a.title === b.title
+      && a.artist === b.artist
+      && a.art === b.art
+      && a.playing === b.playing
+      && a.duration === b.duration
+      && a.canSeek === b.canSeek
+      && a.shuffle === b.shuffle
+      && a.repeat === b.repeat
+      && a.canLike === b.canLike
+      && a.liked === b.liked
+      && a.id === b.id;
+  }
 
   function report(force) {
     const p = player();
     const data = p?.getVideoData?.();
     const v = video();
-    let state = { type: 'state', title: '' };
+    let state = { type: 'state', title: '', artist: '', art: '', playing: false, position: 0, duration: 0, canSeek: false, shuffle: false, repeat: 'NONE', canLike: false, liked: false, id: '' };
     if (data?.video_id && data.title) {
-      const now = currentQueueItem();
+      const now = currentQueueItem(data.video_id);
       const meta = navigator.mediaSession.metadata;
       const ad = p.classList.contains('ad-showing');
+      const qState = store()?.getState()?.queue;
       state = {
         type: 'state',
         title: data.title,
@@ -251,18 +292,17 @@
         canPrevious: true,
         canNext: true,
         canSeek: !ad,
-        shuffle: !!store()?.getState()?.queue?.shuffleEnabled,
-        repeat: store()?.getState()?.queue?.repeatMode ?? 'NONE',
+        shuffle: !!qState?.shuffleEnabled,
+        repeat: qState?.repeatMode ?? 'NONE',
         canLike: !!window.ytcfg?.get('LOGGED_IN'),
-        liked: document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer')?.getAttribute('like-status') === 'LIKE',
+        liked: likeElement()?.getAttribute('like-status') === 'LIKE',
         id: data.video_id,
       };
     }
     // The widget counts along by itself, so only send the position when it has drifted (e.g. buffering).
-    const key = JSON.stringify({ ...state, position: 0 });
     const expected = sent.position + (sent.playing ? (Date.now() - sent.at) / 1000 : 0);
-    if (force || key !== last || (state.title && Math.abs(state.position - expected) > 1.2)) {
-      last = key;
+    if (force || !sameState(state, last) || (state.title && Math.abs(state.position - expected) > 1.2)) {
+      last = state;
       sent = { position: state.position ?? 0, playing: state.playing, at: Date.now() };
       send(state);
     }
