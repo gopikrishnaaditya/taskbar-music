@@ -1,0 +1,58 @@
+{
+  "manifest_version": 3,
+  "name": "Now Playing Widget",
+  "version": "1.4.1",
+  "description": "Connects YouTube Music, and other sites you choose, to the Now Playing taskbar widget.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqTiGRMixLtuKc0oBa/s2WZYH0j62aMvYc5dvLfi3JJKwP7OBz/IJpxHSyxnMwbqgLSebQ+D4fPARJp5uuyD1FpA5lU+nfPM/r+C4V2LHLH2CrY9EFAnL8QKPbVjNh/VTrHD2OuvPEJjZHeQRIqpS6t9sRCpI+N52dawNuVTqemVvjlNdZjbYjIh9dRoKXyGLLpacrFSDJyycNr7t/MoQqvEuIW7rp/dUZP2p1F1hHFSn4PUdk8L+e+/FzqQyHH1jSdqiPiJiCsqx8wpkI2U1TwVDX/ilgQhWb9b9xmGlpxJ/2P1th2zncahdRKPlCqqfM9p4omtFZWJJD6WdMqZnVwIDAQAB",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "scripting",
+    "alarms",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://music.youtube.com/*",
+    "http://127.0.0.1/*"
+  ],
+  "optional_host_permissions": [
+    "*://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Now Playing Widget",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "ytmusic.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}
