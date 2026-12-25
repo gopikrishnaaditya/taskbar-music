@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
@@ -6,8 +6,8 @@ using System.Windows.Threading;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly: System.Reflection.AssemblyTitle("Now Playing Widget")]
 [assembly: System.Reflection.AssemblyProduct("Now Playing Widget")]
-[assembly: System.Reflection.AssemblyVersion("1.5.6")]
-[assembly: System.Reflection.AssemblyFileVersion("1.5.6")]
+[assembly: System.Reflection.AssemblyVersion("1.11.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.11.0")]
 
 namespace NowPlayingWidget
 {
@@ -17,9 +17,9 @@ namespace NowPlayingWidget
         static void Main()
         {
             bool first;
-            // Opening the app again (Start menu, the browser extension) asks the running copy to show its panel.
-            using (var open = new EventWaitHandle(false, EventResetMode.AutoReset, "NowPlayingTaskbarWidget.Open"))
-            using (new Mutex(true, "NowPlayingTaskbarWidget", out first))
+            // Opening the app again (Start menu) asks the running copy to show its panel.
+            using (var open = new EventWaitHandle(false, EventResetMode.AutoReset, "NowPlayingTaskbarWidget.Open" + AppData.Profile))
+            using (new Mutex(true, "NowPlayingTaskbarWidget" + AppData.Profile, out first))
             {
                 if (!first)
                 {
@@ -31,6 +31,7 @@ namespace NowPlayingWidget
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.DispatcherUnhandledException += (s, e) => { Log.Write(e.Exception); e.Handled = true; };
                 var host = new Host();
+                app.Exit += (s, e) => host.Stop();
                 app.Startup += (s, e) => host.Start();
                 ThreadPool.RegisterWaitForSingleObject(open, (state, timedOut) => app.Dispatcher.BeginInvoke(new Action(host.OpenPanel)), null, -1, false);
                 app.Run();

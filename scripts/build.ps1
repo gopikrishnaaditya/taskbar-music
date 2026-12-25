@@ -15,10 +15,13 @@ $refs = @(
     "$fx\System.Net.Http.dll", "$fx\System.Web.Extensions.dll", "$fx\System.Core.dll",
     "$md\Windows.Media.winmd", "$md\Windows.Foundation.winmd", "$md\Windows.Storage.winmd"
 ) | ForEach-Object { "/r:$_" }
+$refs += "/r:$fx\System.Drawing.dll", "/r:$root\lib\Microsoft.Web.WebView2.Core.dll"
 $sources = Get-ChildItem "$root\src" -Recurse -Filter *.cs | ForEach-Object FullName
 
 & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /warnaserror+ `
     "/out:$Output\NowPlayingWidget.exe" "/win32manifest:$root\src\app.manifest" "/win32icon:$root\assets\app.ico" `
-    $refs $sources
+    "/resource:$root\src\Player\ytmusic.js,ytmusic.js" $refs $sources
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+# Microsoft's WebView2 library, used by the built-in player.
+Copy-Item "$root\lib\*" $Output -Force
 "Built $(Resolve-Path "$Output\NowPlayingWidget.exe")"

@@ -4,7 +4,7 @@ using System.Web.Script.Serialization;
 
 namespace NowPlayingWidget
 {
-    // Small helpers for reading the extension's JSON messages.
+    // Small helpers for reading the built-in player's JSON messages.
     static class Json
     {
         static readonly JavaScriptSerializer serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 64 };

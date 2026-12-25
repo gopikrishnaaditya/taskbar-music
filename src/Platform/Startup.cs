@@ -26,22 +26,17 @@ namespace NowPlayingWidget
         }
     }
 
-    // Keeps the Start menu icon, the browser's "Start widget" link and the startup entry
+    // Keeps the Start menu icon, and the startup entry
     // pointing at wherever this copy of the app now lives.
     static class Install
     {
-        public const string Protocol = "nowplaying-widget";
         static string Exe { get { return System.Reflection.Assembly.GetExecutingAssembly().Location; } }
 
         public static void Refresh()
         {
             try
             {
-                string classes = @"HKEY_CURRENT_USER\Software\Classes\" + Protocol;
-                Registry.SetValue(classes, "", "URL:Now Playing Widget");
-                Registry.SetValue(classes, "URL Protocol", "");
-                Registry.SetValue(classes + @"\DefaultIcon", "", "\"" + Exe + "\",0");
-                Registry.SetValue(classes + @"\shell\open\command", "", "\"" + Exe + "\"");
+                Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\nowplaying-widget", false); // from the old browser extension
                 if (Startup.Registered && !Startup.Enabled) Startup.Enabled = true; // the folder moved
                 Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Now Playing Widget.lnk"));
             }
@@ -58,7 +53,7 @@ namespace NowPlayingWidget
                 var t = link.GetType();
                 t.InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { Exe });
                 t.InvokeMember("WorkingDirectory", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { Path.GetDirectoryName(Exe) });
-                t.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { "Show what's playing in YouTube Music on the taskbar" });
+                t.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty, null, link, new object[] { "Show what's playing on the taskbar" });
                 t.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, link, null);
                 Marshal.FinalReleaseComObject(link);
             }

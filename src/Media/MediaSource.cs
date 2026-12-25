@@ -1,84 +1,52 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
+using Windows.Media.Control;
+using Windows.Media;
 
 namespace NowPlayingWidget
 {
-    // What is playing. Once the browser extension has connected, only it is used, so only the sites
-    // you chose appear. Before that, this falls back to Windows' own list of playing media.
+    // What is playing. The built-in player, and browsers and apps on this PC (through Windows),
+    // are listened to side by side. The last one started wins, unless you pick another.
     class MediaSource
     {
-        readonly BrowserLink link;
-        readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
-        SmtcFallback fallback;
-        int refreshId;
+        readonly PlayerLink link;
+        NativePlayers native;
+        // Whichever of these is set is on show.
+        bool player;
+        NativePlayer app;
+        int loadId;
         string artKey, wantedArt;
 
-        bool FromBrowser { get { return link.EverLinked; } }
-
-        public MediaSource(BrowserLink link)
-        {
-            this.link = link;
-            link.StateReceived += ApplyBrowserState;
-            link.ConnectionChanged += () =>
-            {
-                if (FromBrowser && fallback != null)
-                {
-                    fallback.Dispose();
-                    fallback = null;
-                    refreshId++;
-                    Clear();
-                }
-                else if (!link.Connected)
-                {
-                    if (fallback != null) fallback.ResetSession();
-                    refreshId++;
-                    Clear();
-                }
-            };
-        }
-
-        async void ApplyBrowserState(Dictionary<string, object> m)
-        {
-            refreshId++;
-            string newTitle = Json.Text(m, "title");
-            if (newTitle.Length == 0) { Clear(); return; }
-            Title = newTitle;
-            Artist = Json.Text(m, "artist");
-            Id = Json.Text(m, "id");
-            HasMedia = true;
-            IsPlaying = Json.Flag(m, "playing");
-            CanPrevious = Json.Flag(m, "canPrevious");
-            CanNext = Json.Flag(m, "canNext");
-            CanSeek = Json.Flag(m, "canSeek");
-            Liked = Json.Flag(m, "liked");
-            CanLike = Json.Flag(m, "canLike");
-            CanShuffle = Json.Text(m, "source") == "ytmusic";
-            Shuffle = Json.Flag(m, "shuffle");
-            Repeat = Json.Text(m, "repeat");
-            position = TimeSpan.FromSeconds(Json.Number(m, "position"));
-            duration = TimeSpan.FromSeconds(Json.Number(m, "duration"));
-            positionAt = DateTimeOffset.Now;
-            string url = wantedArt = Json.Text(m, "art");
-            if (url != artKey) { Art = null; artKey = null; }
-            Raise();
-            if (url.Length == 0 || url == artKey) return;
-            var image = await Images.Load(url);
-            if (wantedArt != url) return; // the song changed while this was loading
-            Art = image;
-            artKey = url;
-            Raise();
-        }
-
         public string Title = "", Artist = "", Id = "", Repeat = "NONE";
-        public bool HasMedia, IsPlaying, CanPrevious, CanNext, CanSeek, CanLike, Liked, CanShuffle, Shuffle;
+        public string Service = "";
+        public bool FromPlayer { get { return player; } }
+        // Where it plays: "in Ardia", "on this PC", or "" when nothing does.
+        public string Where
+        {
+            get
+            {
+                if (player) return "in this widget";
+                if (app == null) return "";
+                return app.BrowserName.Length == 0 ? "on this PC" : "in " + app.BrowserName;
+            }
+        }
+        public bool HasMedia, IsPlaying, CanPrevious, CanNext, CanSeek, CanLike, Liked, CanShuffle, Shuffled;
         public BitmapSource Art;
         TimeSpan position, duration;
         DateTimeOffset positionAt;
 
         public event Action Changed;
+
+        public MediaSource(PlayerLink link)
+        {
+            this.link = link;
+            link.StateReceived += Choose;
+            link.Changed += Choose;
+            Settings.Changed += Choose; // an app may be hidden or back
+        }
 
         public TimeSpan Duration { get { return duration; } }
         public TimeSpan Position
@@ -91,213 +59,315 @@ namespace NowPlayingWidget
             }
         }
 
-        public Task StartAsync()
+        public async void WatchApps()
         {
-            // Once the extension has linked, Windows media sessions are never used; skip loading
-            // Windows.Media and subscribing to OS session events entirely.
-            if (FromBrowser) return Task.FromResult(0);
-            fallback = new SmtcFallback(this);
-            return fallback.StartAsync();
+            var started = native = new NativePlayers();
+            started.Changed += Choose;
+            started.Updated += (p, song) =>
+            {
+                if (p != app) return;
+                if (song) ShowApp(true);
+                else { ReadTimeline(); Raise(); }
+            };
+            bool failed = false;
+            try { await started.StartAsync(); }
+            catch (Exception ex)
+            {
+                Log.Write(ex);
+                failed = true;
+            }
+            if (!failed) return;
+            started.Stop();
+            native = null;
+            await Task.Delay(TimeSpan.FromMinutes(1)); // Windows' media service may still be starting
+            WatchApps();
         }
 
-        void Post(Action a) { ui.BeginInvoke(a); }
+        // ---- Choosing ------------------------------------------------------------------------------
+
+        bool Wanted(NativePlayer p) { return Known(p) && !Settings.IsHidden(p.Key); }
+
+        // Worth showing at all, even if you have hidden it.
+        bool Known(NativePlayer p)
+        {
+            if (p.Untitled) return false;
+            if (link.Player != null && p.App.StartsWith("msedgewebview2", StringComparison.OrdinalIgnoreCase)) return false; // our own player, seen twice
+            // Windows says what a browser plays but not on which site, so music is told apart from videos.
+            if (p.Browser.Length > 0) return p.HasNext;
+            // Apps we do not know, such as a chat with an old voice message, count once they play something.
+            return p.IsMusicApp || p.Since != default(DateTime);
+        }
+
+        // Something you can switch the widget to.
+        public class Source { public string Key, Name, Title; public bool Playing, Shown; }
+
+        const string PlayerKey = "player";
+
+        public List<Source> Sources
+        {
+            get
+            {
+                var all = new List<Source>();
+                if (link.HasTitle) all.Add(new Source { Key = PlayerKey, Name = "YouTube Music", Title = Json.Text(link.State, "title"), Playing = link.Playing, Shown = player });
+                if (native != null) foreach (var p in native.All.Where(Wanted)) all.Add(new Source { Key = p.Key, Name = p.Name, Title = p.Title, Playing = p.Playing, Shown = p == app });
+                return all;
+            }
+        }
+
+        public string SourceName { get { return player ? "YouTube Music" : app != null ? app.Name : ""; } }
+
+        // Apps you could hide: those here now, and those you have hidden.
+        public List<KeyValuePair<string, string>> Apps
+        {
+            get
+            {
+                var all = new Dictionary<string, string>();
+                if (native != null) foreach (var p in native.All.Where(Known)) all[p.Key] = p.Name;
+                foreach (var h in Settings.Hidden) all[h.Key] = h.Value;
+                return all.OrderBy(a => a.Value, StringComparer.CurrentCultureIgnoreCase).ToList();
+            }
+        }
+
+        string picked; // stays on show until something else starts playing
+        DateTime pickedAt;
+        public void Pick(string key) { picked = key; pickedAt = DateTime.UtcNow; Choose(); }
+
+        // Playing beats paused, and music beats apps we do not know, such as a voice message.
+        static int Rank(bool playing, bool music, bool onShow)
+        {
+            if (playing) return music ? 5 : 4;
+            return !music ? 1 : onShow ? 3 : 2;
+        }
+
+        void Choose()
+        {
+            NativePlayer bestApp = null;
+            bool bestPlayer = link.HasTitle;
+            int rank = bestPlayer ? Rank(link.Playing, true, player) : 0;
+            var since = bestPlayer ? link.Since : DateTime.MinValue;
+            if (native != null)
+                foreach (var p in native.All.Where(Wanted))
+                {
+                    int r = Rank(p.Playing, p.IsMusicApp || p.HasNext && p.Browser.Length > 0, p == app);
+                    if (r < rank || r == rank && p.Since <= since) continue;
+                    rank = r; since = p.Since; bestApp = p; bestPlayer = false;
+                }
+
+            if (picked != null && (rank == 0 || rank >= 4 && since > pickedAt)) picked = null;
+            if (picked != null)
+            {
+                var other = native == null ? null : native.All.FirstOrDefault(p => p.Key == picked && Wanted(p));
+                if (picked == PlayerKey && link.HasTitle) { bestPlayer = true; bestApp = null; }
+                else if (other != null) { bestPlayer = false; bestApp = other; }
+                else picked = null;
+            }
+
+            bool moved = bestPlayer != player || bestApp != app;
+            player = bestPlayer;
+            app = bestApp;
+            if (player) ShowPlayer();
+            else if (app != null) { ShowApp(moved); if (moved) ReadVolume(); }
+            else Clear();
+        }
+
         void Raise() { var c = Changed; if (c != null) c(); }
 
         void Clear()
         {
-            if (fallback != null) fallback.ClearShown();
-            Title = Artist = Id = "";
-            HasMedia = IsPlaying = CanPrevious = CanNext = CanSeek = CanLike = Liked = CanShuffle = Shuffle = false;
+            loadId++;
+            if (!HasMedia && Art == null && Title.Length == 0) { Service = ""; Raise(); return; }
+            Title = Artist = Id = Service = "";
+            HasMedia = IsPlaying = CanPrevious = CanNext = CanSeek = CanLike = Liked = CanShuffle = Shuffled = false;
+            Repeat = "NONE";
+            Volume = -1;
             Art = null;
             artKey = wantedArt = null;
             position = duration = TimeSpan.Zero;
             Raise();
         }
 
-        public void Seek(double seconds) { if (FromBrowser) link.Command("seek", seconds); }
-        public void Previous() { if (FromBrowser) link.Command("previous"); else if (fallback != null) fallback.Previous(); }
-        public void Next() { if (FromBrowser) link.Command("next"); else if (fallback != null) fallback.Next(); }
-        public void Toggle() { if (FromBrowser) link.Command("toggle"); else if (fallback != null) fallback.Toggle(); }
+        // ---- From the built-in player --------------------------------------------------------------
 
-        // Isolated in a nested class so the CLR only loads Windows.Media when SMTC fallback is needed.
-        class SmtcFallback : IDisposable
+        async void ShowPlayer()
         {
-            readonly MediaSource owner;
-            Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager manager;
-            Windows.Media.Control.GlobalSystemMediaTransportControlsSession session;
-            Windows.Media.Control.GlobalSystemMediaTransportControlsSession shown;
-            readonly List<Windows.Media.Control.GlobalSystemMediaTransportControlsSession> watched = new List<Windows.Media.Control.GlobalSystemMediaTransportControlsSession>();
-            bool disposed;
+            loadId++;
+            var m = link.State;
+            Title = Json.Text(m, "title");
+            Artist = Json.Text(m, "artist");
+            Id = Json.Text(m, "id");
+            Service = Services.YouTubeMusic;
+            HasMedia = true;
+            IsPlaying = link.Playing;
+            CanPrevious = Json.Flag(m, "canPrevious");
+            CanNext = Json.Flag(m, "canNext");
+            CanSeek = Json.Flag(m, "canSeek");
+            Liked = Json.Flag(m, "liked");
+            CanLike = Json.Flag(m, "canLike");
+            CanShuffle = Json.Flag(m, "canShuffle");
+            Shuffled = Json.Flag(m, "shuffle");
+            Repeat = Json.Text(m, "repeat");
+            position = TimeSpan.FromSeconds(Json.Number(m, "position"));
+            duration = TimeSpan.FromSeconds(Json.Number(m, "duration"));
+            positionAt = link.StateAt;
+            if (DateTime.UtcNow - volumeSetAt > TimeSpan.FromSeconds(1.5)) { Volume = m.ContainsKey("volume") ? (int)Json.Number(m, "volume") : -1; Muted = Json.Flag(m, "muted"); }
+            string url = wantedArt = Json.Text(m, "art");
+            if (url != artKey) { Art = null; artKey = null; }
+            Raise();
+            if (url.Length == 0 || url == artKey) return;
+            var image = await Images.Load(url, 544);
+            if (wantedArt != url) return; // the song changed while this was loading
+            if (image == null) return; // try again when the player next reports
+            Art = image;
+            artKey = url;
+            Raise();
+        }
 
-            public SmtcFallback(MediaSource owner) { this.owner = owner; }
+        // ---- From an app on this PC ----------------------------------------------------------------
 
-            public void ResetSession() { session = null; }
-            public void ClearShown() { shown = null; }
-
-            public async Task StartAsync()
+        void ReadTimeline()
+        {
+            position = duration = TimeSpan.Zero;
+            try
             {
-                manager = await WinRT.Run(Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
-                if (disposed) return;
-                manager.SessionsChanged += OnSessionsChanged;
-                manager.CurrentSessionChanged += OnCurrentSessionChanged;
-                Pick();
+                var t = app.Session.GetTimelineProperties();
+                duration = t.EndTime - t.StartTime;
+                position = t.Position - t.StartTime;
+                // Some apps never say when they measured this.
+                positionAt = t.LastUpdatedTime.Year < 2000 ? DateTimeOffset.Now : t.LastUpdatedTime;
             }
+            catch (Exception) { } // the app closed meanwhile
+        }
 
-            public void Dispose()
+        // songChanged also reloads the cover; otherwise only the buttons and position are refreshed.
+        async void ShowApp(bool songChanged)
+        {
+            int id = ++loadId;
+            var p = app;
+            wantedArt = null;
+            bool read = false;
+            try
             {
-                disposed = true;
-                if (manager != null)
+                // An app that just started can answer "not ready" for a moment, so retry briefly.
+                GlobalSystemMediaTransportControlsSessionMediaProperties song = null;
+                for (int attempt = 0; song == null; attempt++)
                 {
-                    manager.SessionsChanged -= OnSessionsChanged;
-                    manager.CurrentSessionChanged -= OnCurrentSessionChanged;
-                    manager = null;
+                    try { song = await WinRT.Run(p.Session.TryGetMediaPropertiesAsync()); }
+                    catch (Exception) { if (attempt >= 8) throw; }
+                    if (id != loadId) return;
+                    if (song != null) break;
+                    if (attempt >= 8) throw new InvalidOperationException("No song details available");
+                    await Task.Delay(250);
+                    if (id != loadId) return;
                 }
-                UnsubscribeWatched();
-                session = null;
-                shown = null;
-            }
 
-            void OnSessionsChanged(Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager s, Windows.Media.Control.SessionsChangedEventArgs e) { owner.Post(Pick); }
-            void OnCurrentSessionChanged(Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager s, Windows.Media.Control.CurrentSessionChangedEventArgs e) { owner.Post(Pick); }
+                var info = p.Session.GetPlaybackInfo();
+                var can = info.Controls;
+                if (string.IsNullOrWhiteSpace(song.Title)) { p.Untitled = true; Choose(); return; } // nothing to show
+                Title = p.Title = song.Title;
+                Artist = song.Artist ?? "";
+                Service = p.Service;
+                HasMedia = Title.Length > 0;
+                read = true;
+                IsPlaying = p.Playing;
+                CanPrevious = can.IsPreviousEnabled;
+                CanNext = can.IsNextEnabled;
+                CanSeek = can.IsPlaybackPositionEnabled;
+                CanShuffle = can.IsShuffleEnabled;
+                Shuffled = info.IsShuffleActive ?? false;
+                Repeat = info.AutoRepeatMode == MediaPlaybackAutoRepeatMode.Track ? "ONE" : info.AutoRepeatMode == MediaPlaybackAutoRepeatMode.List ? "ALL" : "NONE";
+                CanLike = Liked = false; // Windows has no way to like a song
+                Id = "";
+                ReadTimeline();
 
-            void UnsubscribeWatched()
-            {
-                foreach (var old in watched)
+                string key = p.App + "|" + Title + "|" + Artist;
+                if (key != artKey) { Art = null; artKey = null; }
+                Raise();
+                if (artKey == key && !songChanged || song.Thumbnail == null) return;
+
+                byte[] bytes;
+                using (var stream = await WinRT.Run(song.Thumbnail.OpenReadAsync()))
+                using (var reader = new Windows.Storage.Streams.DataReader(stream))
                 {
-                    old.PlaybackInfoChanged -= OnPlayback;
-                    old.MediaPropertiesChanged -= OnProperties;
-                    old.TimelinePropertiesChanged -= OnTimeline;
+                    bytes = new byte[await WinRT.Run(reader.LoadAsync((uint)stream.Size))];
+                    reader.ReadBytes(bytes);
                 }
-                watched.Clear();
+                if (id != loadId) return;
+                Art = p.Service == Services.Spotify ? Images.WithoutSpotifyFrame(bytes, 544) : Images.Decode(bytes, 544);
+                artKey = key;
+                Raise();
             }
-
-            static bool Playing(Windows.Media.Control.GlobalSystemMediaTransportControlsSession s)
+            catch (Exception ex)
             {
-                try
-                {
-                    var info = s.GetPlaybackInfo();
-                    return info != null && info.PlaybackStatus == Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-                }
-                catch (Exception) { return false; } // the app closed while we were asking
+                // Apps can close mid-read; the next change refreshes us. Keep the song if only its cover failed.
+                Log.Write(ex);
+                if (id == loadId && !read) Clear();
             }
+        }
 
-            // Whatever is playing wins; otherwise the session Windows considers current.
-            void Pick()
+        // ---- Buttons -------------------------------------------------------------------------------
+
+        public void Toggle() { if (app != null) app.Run(s => s.TryTogglePlayPauseAsync()); else link.Command("toggle"); }
+        public void Previous() { if (app != null) app.Run(s => s.TrySkipPreviousAsync()); else link.Command("previous"); }
+        public void Next() { if (app != null) app.Run(s => s.TrySkipNextAsync()); else link.Command("next"); }
+        public void Seek(double seconds) { if (app != null) app.Run(s => s.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(seconds).Ticks)); else link.Command("seek", seconds); }
+        public void Shuffle() { bool on = !Shuffled; if (app != null) app.Run(s => s.TryChangeShuffleActiveAsync(on)); else link.Command("shuffle"); }
+        public void Like() { if (app == null) link.Command("like"); }
+
+        // ---- Volume --------------------------------------------------------------------------------
+        // The player has its own; an app's is the one in Windows' volume mixer.
+
+        public int Volume = -1; // 0 to 100, or -1 when it cannot be changed
+        public bool Muted;
+        DateTime volumeSetAt; // what we set beats what a slower report still says
+        bool writing, writeAgain;
+
+        public async void ReadVolume()
+        {
+            var p = app;
+            if (p == null || writing) return;
+            bool muted = false;
+            int now = await Task.Run(() => AppVolume.Read(p, out muted));
+            if (p != app || writing || now == Volume && muted == Muted) return;
+            Volume = now; Muted = muted;
+            Raise();
+        }
+
+        public void SetVolume(int volume, bool muted)
+        {
+            if (Volume < 0) return;
+            Volume = Math.Max(0, Math.Min(100, volume));
+            Muted = muted;
+            volumeSetAt = DateTime.UtcNow;
+            if (player) link.Command("volume", new Dictionary<string, object> { { "level", Volume }, { "muted", Muted } });
+            else WriteVolume();
+            Raise();
+        }
+
+        public void ChangeVolume(int by) { SetVolume(Volume + by, false); }
+
+        // Dragging asks many times a second, so only the latest value is written.
+        async void WriteVolume()
+        {
+            writeAgain = true;
+            if (writing) return;
+            writing = true;
+            while (writeAgain && app != null)
             {
-                if (disposed || manager == null) return;
-                UnsubscribeWatched();
-                foreach (var s in manager.GetSessions())
-                {
-                    s.PlaybackInfoChanged += OnPlayback;
-                    s.MediaPropertiesChanged += OnProperties;
-                    s.TimelinePropertiesChanged += OnTimeline;
-                    watched.Add(s);
-                }
-                Choose();
+                writeAgain = false;
+                var p = app;
+                int volume = Volume;
+                bool muted = Muted;
+                await Task.Run(() => AppVolume.Write(p, volume, muted));
             }
+            writing = false;
+        }
 
-            void Choose()
-            {
-                if (disposed || manager == null || owner.FromBrowser) return;
-                var current = manager.GetCurrentSession();
-                Windows.Media.Control.GlobalSystemMediaTransportControlsSession best = current;
-                if (current == null || !Playing(current))
-                {
-                    foreach (var s in watched) if (Playing(s)) { best = s; break; }
-                }
-                if (!ReferenceEquals(session, best)) shown = null;
-                session = best;
-                var ignored = RefreshAsync();
-            }
-
-            void OnPlayback(Windows.Media.Control.GlobalSystemMediaTransportControlsSession s, Windows.Media.Control.PlaybackInfoChangedEventArgs e) { owner.Post(Choose); }
-            void OnProperties(Windows.Media.Control.GlobalSystemMediaTransportControlsSession s, Windows.Media.Control.MediaPropertiesChangedEventArgs e) { owner.Post(Choose); }
-            void OnTimeline(Windows.Media.Control.GlobalSystemMediaTransportControlsSession s, Windows.Media.Control.TimelinePropertiesChangedEventArgs e)
-            {
-                owner.Post(() => { if (disposed || owner.FromBrowser) return; ReadTimeline(); owner.Raise(); });
-            }
-
-            void ReadTimeline()
-            {
-                if (session == null) { owner.position = owner.duration = TimeSpan.Zero; return; }
-                try
-                {
-                    var t = session.GetTimelineProperties();
-                    owner.duration = t.EndTime - t.StartTime;
-                    owner.position = t.Position - t.StartTime;
-                    owner.positionAt = t.LastUpdatedTime;
-                }
-                catch (Exception) { owner.position = owner.duration = TimeSpan.Zero; }
-            }
-
-            async Task RefreshAsync()
-            {
-                int id = ++owner.refreshId;
-                var s = session;
-                if (s == null) { owner.Clear(); return; }
-                try
-                {
-                    // A session that just started can answer "not ready" for a moment, so retry briefly.
-                    Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties p = null;
-                    for (int attempt = 0; p == null; attempt++)
-                    {
-                        try { p = await WinRT.Run(s.TryGetMediaPropertiesAsync()); }
-                        catch (Exception) { if (attempt >= 8) throw; }
-                        if (disposed || id != owner.refreshId) return;
-                        if (p == null)
-                        {
-                            if (attempt >= 8) throw new InvalidOperationException("No song details available");
-                            await Task.Delay(250);
-                            if (disposed || id != owner.refreshId) return;
-                        }
-                    }
-
-                    var info = s.GetPlaybackInfo();
-                    owner.IsPlaying = info.PlaybackStatus == Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-                    owner.CanPrevious = info.Controls.IsPreviousEnabled;
-                    owner.CanNext = info.Controls.IsNextEnabled;
-                    ReadTimeline();
-
-                    owner.Title = p.Title ?? "";
-                    owner.Artist = p.Artist ?? "";
-                    owner.HasMedia = owner.Title.Length > 0;
-                    shown = s;
-                    owner.Raise();
-
-                    string key = s.SourceAppUserModelId + "|" + owner.Title + "|" + owner.Artist;
-                    if (p.Thumbnail == null)
-                    {
-                        // Browsers often publish the title first and the cover a moment later.
-                        if (key != owner.artKey) { owner.Art = null; owner.artKey = null; owner.Raise(); }
-                        return;
-                    }
-                    BitmapSource image;
-                    using (var stream = await WinRT.Run(p.Thumbnail.OpenReadAsync()))
-                    using (var reader = new Windows.Storage.Streams.DataReader(stream))
-                    {
-                        var bytes = new byte[await WinRT.Run(reader.LoadAsync((uint)stream.Size))];
-                        reader.ReadBytes(bytes);
-                        image = Images.Decode(bytes, 120);
-                    }
-                    if (disposed || id != owner.refreshId) return;
-                    owner.Art = image;
-                    owner.artKey = key;
-                    owner.Raise();
-                }
-                catch (Exception ex)
-                {
-                    // Sessions can vanish mid-read; the next change event refreshes us.
-                    Log.Write(ex);
-                    if (!disposed && id == owner.refreshId && !HasArtOnlyFailure(s)) owner.Clear();
-                }
-            }
-
-            // True when the song details loaded and only the cover failed: keep showing the song.
-            bool HasArtOnlyFailure(Windows.Media.Control.GlobalSystemMediaTransportControlsSession s) { return ReferenceEquals(shown, s) && owner.HasMedia; }
-
-            public async void Previous() { var s = session; if (s != null) try { await WinRT.Run(s.TrySkipPreviousAsync()); } catch (Exception ex) { Log.Write(ex); } }
-            public async void Next() { var s = session; if (s != null) try { await WinRT.Run(s.TrySkipNextAsync()); } catch (Exception ex) { Log.Write(ex); } }
-            public async void Toggle() { var s = session; if (s != null) try { await WinRT.Run(s.TryTogglePlayPauseAsync()); } catch (Exception ex) { Log.Write(ex); } }
+        public void NextRepeat()
+        {
+            if (app == null) { link.Command("repeat"); return; }
+            // Off, then all, then this song: the order music apps use.
+            var mode = Repeat == "NONE" ? MediaPlaybackAutoRepeatMode.List : Repeat == "ALL" ? MediaPlaybackAutoRepeatMode.Track : MediaPlaybackAutoRepeatMode.None;
+            app.Run(s => s.TryChangeAutoRepeatModeAsync(mode));
         }
     }
 }

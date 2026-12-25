@@ -22,6 +22,7 @@ namespace NowPlayingWidget
     {
         static readonly FontFamily Icons = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
 
+        const double BigCover = 232;
         readonly bool big;
         readonly MediaSource media;
         readonly PanelColors colors;
@@ -33,21 +34,27 @@ namespace NowPlayingWidget
         readonly Border knob = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), HorizontalAlignment = HorizontalAlignment.Left, RenderTransformOrigin = new Point(0.5, 0.5) };
         readonly ScaleTransform knobScale = new ScaleTransform(1, 1);
         readonly Button like, play, previous, next, shuffle, repeat;
+        readonly Button sources, mute;
+        readonly TextBlock sourceName;
+        readonly FrameworkElement sourceMore;
+        readonly Slider volume;
+        readonly StackPanel volumeRow;
+        bool showingVolume;
         BitmapSource shownArt;
         bool artShown, seeking;
 
         public FrameworkElement Root { get; private set; }
 
-        public PlayerView(bool big, MediaSource media, BrowserLink link, PanelColors colors,
+        public PlayerView(bool big, MediaSource media, PanelColors colors,
                           Func<string, string, double, Action, Button> iconButton, ControlTemplate solidRound,
-                          Action onExpand = null)
+                          Action onExpand = null, Action<FrameworkElement> onSources = null)
         {
             this.big = big;
             this.media = media;
             this.colors = colors;
             this.onExpand = onExpand;
 
-            double coverSize = big ? 224 : 46;
+            double coverSize = big ? BigCover : 46;
             cover = new Border
             {
                 Width = coverSize,
@@ -57,19 +64,19 @@ namespace NowPlayingWidget
                 BorderBrush = Frozen(colors.Light ? (byte)28 : (byte)42, colors.Light ? (byte)0 : (byte)255)
             };
             RenderOptions.SetBitmapScalingMode(cover, big ? BitmapScalingMode.HighQuality : BitmapScalingMode.Linear);
-            title = new TextBlock { FontSize = big ? 19.5 : 13.5, FontWeight = FontWeights.SemiBold, Foreground = colors.Ink, TextTrimming = TextTrimming.CharacterEllipsis };
-            artist = new TextBlock { FontSize = big ? 13 : 11.5, Foreground = colors.Soft, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, big ? 2 : 1, 0, 0) };
-            elapsed = new TextBlock { FontSize = 11.5, Width = 40, Foreground = colors.Soft, VerticalAlignment = VerticalAlignment.Center };
-            total = new TextBlock { FontSize = 11.5, Width = 40, Foreground = colors.Soft, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
+            title = new TextBlock { FontSize = big ? 20 : 14, FontWeight = FontWeights.SemiBold, Foreground = colors.Ink, TextTrimming = TextTrimming.CharacterEllipsis };
+            artist = new TextBlock { FontSize = big ? 14 : 12, Foreground = colors.Soft, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, big ? 2 : 1, 0, 0) };
+            elapsed = new TextBlock { FontSize = 12, Foreground = colors.Soft, VerticalAlignment = VerticalAlignment.Center };
+            total = new TextBlock { FontSize = 12, Foreground = colors.Soft, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
             elapsed.Typography.NumeralAlignment = FontNumeralAlignment.Tabular;
             total.Typography.NumeralAlignment = FontNumeralAlignment.Tabular;
 
-            like = iconButton("\uEB51", "Like", big ? 16 : 15, () => link.Command("like"));
-            shuffle = iconButton("\uE8B1", "Shuffle", 15, () => link.Command("shuffle"));
+            like = iconButton("\uEB51", "Like", big ? 16 : 15, media.Like);
+            shuffle = iconButton("\uE8B1", "Shuffle", 15, media.Shuffle);
             previous = iconButton("\uE892", "Previous song", big ? 18 : 14, media.Previous);
             play = iconButton("\uF5B0", "Play song", big ? 19 : 14, media.Toggle);
             next = iconButton("\uE893", "Next song", big ? 18 : 14, media.Next);
-            repeat = iconButton("\uE8EE", "Repeat", 15, () => link.Command("repeat"));
+            repeat = iconButton("\uE8EE", "Repeat", 15, media.NextRepeat);
             like.ToolTip = "Like";
             shuffle.ToolTip = "Shuffle";
             previous.ToolTip = "Previous";
@@ -81,6 +88,28 @@ namespace NowPlayingWidget
             play.Background = colors.Ink;
             play.Foreground = colors.Light ? Brushes.White : Brushes.Black;
 
+            if (big)
+            {
+                // Where it plays, and its volume.
+                sourceName = new TextBlock { FontSize = 12, Foreground = colors.Soft, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 130 };
+                sourceMore = new TextBlock { Text = "\uE70D", FontFamily = Icons, FontSize = 9, Foreground = colors.Soft, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 1, 0, 0) };
+                var where = new StackPanel { Orientation = Orientation.Horizontal };
+                where.Children.Add(sourceName);
+                where.Children.Add(sourceMore);
+                sources = iconButton("", "Switch app", 12, () => onSources(sources));
+                sources.Content = where;
+                sources.FontFamily = SystemFonts.MessageFontFamily;
+                sources.Width = double.NaN;
+                sources.Padding = new Thickness(8, 0, 8, 0);
+
+                mute = iconButton("\uE767", "Mute", 14, () => media.SetVolume(media.Volume, !media.Muted));
+                volume = new Slider { Minimum = 0, Maximum = 100, Width = 92, SmallChange = 5, LargeChange = 10, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, Template = VolumeTemplate(), Foreground = colors.Ink, Background = colors.Faint, Cursor = Cursors.Hand };
+                AutomationProperties.SetName(volume, "Volume");
+                volume.ValueChanged += (s, e) => { if (!showingVolume) media.SetVolume((int)Math.Round(volume.Value), false); };
+                volumeRow = new StackPanel { Orientation = Orientation.Horizontal };
+                volumeRow.Children.Add(mute);
+                volumeRow.Children.Add(volume);
+            }
             BuildSeek();
             Root = big ? BuildBig() : BuildCompact();
         }
@@ -88,14 +117,13 @@ namespace NowPlayingWidget
         FrameworkElement BuildBig()
         {
             cover.HorizontalAlignment = HorizontalAlignment.Center;
-            // Cache the drop shadow separately so scrolling never re-blurs the 224x224 cover each frame.
+            // Cache the drop shadow separately so scrolling never re-blurs the big cover each frame.
             var shadow = new Border
             {
-                Width = 224, Height = 224, CornerRadius = new CornerRadius(10), Background = Brushes.Black, Opacity = colors.Light ? 0.28 : 0.44,
-                Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 7, Direction = 270, Opacity = 1 },
-                CacheMode = new BitmapCache()
+                Width = BigCover, Height = BigCover, CornerRadius = new CornerRadius(10), Background = Brushes.Black, Opacity = colors.Light ? 0.28 : 0.44,
+                Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 7, Direction = 270, Opacity = 1 }
             };
-            var coverHost = new Grid { HorizontalAlignment = HorizontalAlignment.Center, Width = 224, Height = 224 };
+            var coverHost = new Grid { HorizontalAlignment = HorizontalAlignment.Center, Width = BigCover, Height = BigCover };
             coverHost.Children.Add(shadow);
             coverHost.Children.Add(cover);
             title.TextAlignment = artist.TextAlignment = TextAlignment.Center;
@@ -106,8 +134,10 @@ namespace NowPlayingWidget
             var heading = Row(new UIElement[] { new Border { Width = 34 }, words, like }, 1);
             heading.Margin = new Thickness(0, 18, 0, 0);
 
-            var timeline = Row(new UIElement[] { elapsed, seek, total }, 1);
-            timeline.Margin = new Thickness(0, 14, 0, 6);
+            // The line runs edge to edge, with the times tucked under its ends.
+            var timeline = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+            timeline.Children.Add(seek);
+            timeline.Children.Add(Row(new UIElement[] { elapsed, new Border(), total }, 1));
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
             foreach (var b in new[] { shuffle, previous, play, next, repeat }) { b.Margin = new Thickness(10, 0, 10, 0); buttons.Children.Add(b); }
@@ -117,7 +147,28 @@ namespace NowPlayingWidget
             all.Children.Add(heading);
             all.Children.Add(timeline);
             all.Children.Add(buttons);
+            var last = Row(new UIElement[] { sources, new Border(), volumeRow }, 1);
+            last.Margin = new Thickness(-8, 8, 0, 0);
+            all.Children.Add(last);
             return all;
+        }
+
+        // A thin line like the song's, with a knob; WPF's own slider brings the keyboard and screen readers along.
+        static ControlTemplate VolumeTemplate()
+        {
+            return (ControlTemplate)System.Windows.Markup.XamlReader.Parse(
+@"<ControlTemplate TargetType='Slider' xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+  <Grid Background='Transparent' Height='24'>
+    <Border Height='4' CornerRadius='2' Background='{TemplateBinding Background}'/>
+    <Track x:Name='PART_Track'>
+      <Track.DecreaseRepeatButton><RepeatButton Command='Slider.DecreaseLarge' Focusable='False'><RepeatButton.Template><ControlTemplate TargetType='RepeatButton'>
+        <Grid Background='Transparent'><Border Height='4' CornerRadius='2' Background='{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}'/></Grid></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+      <Track.IncreaseRepeatButton><RepeatButton Command='Slider.IncreaseLarge' Focusable='False'><RepeatButton.Template><ControlTemplate TargetType='RepeatButton'><Border Background='Transparent'/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+      <Track.Thumb><Thumb Width='12' Height='12' Focusable='False'><Thumb.Template><ControlTemplate TargetType='Thumb'>
+        <Ellipse Fill='{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+    </Track>
+  </Grid>
+</ControlTemplate>");
         }
 
         FrameworkElement BuildCompact()
@@ -148,7 +199,7 @@ namespace NowPlayingWidget
 
             foreach (var b in new[] { previous, play, next }) b.Margin = new Thickness(1, 0, 1, 0);
             var row = Row(new UIElement[] { infoHit, like, previous, play, next }, 0);
-            var all = new StackPanel { Margin = new Thickness(12, 10, 12, 2) };
+            var all = new StackPanel { Margin = new Thickness(16, 12, 16, 2) };
             all.Children.Add(row);
             seek.Margin = new Thickness(0, 6, 0, 0);
             all.Children.Add(seek);
@@ -235,7 +286,7 @@ namespace NowPlayingWidget
             {
                 artShown = true;
                 shownArt = media.Art;
-                cover.Background = media.Art == null ? colors.Faint : new ImageBrush(media.Art) { Stretch = Stretch.UniformToFill };
+                cover.Background = media.Art == null ? big ? NoCover(colors.Light) : colors.Faint : new ImageBrush(media.Art) { Stretch = Stretch.UniformToFill };
                 cover.Child = media.Art == null
                     ? new TextBlock { Text = "\uE8D6", FontFamily = Icons, FontSize = big ? 56 : 18, Foreground = colors.Soft, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
                     : null;
@@ -251,18 +302,41 @@ namespace NowPlayingWidget
             like.ToolTip = media.Liked ? "Remove like" : "Like";
             AutomationProperties.SetName(like, media.Liked ? "Remove like" : "Like");
             shuffle.IsEnabled = repeat.IsEnabled = media.CanShuffle;
-            shuffle.Foreground = media.Shuffle ? colors.Ink : colors.Soft;
-            shuffle.Background = media.Shuffle ? colors.Faint : Brushes.Transparent;
-            shuffle.ToolTip = media.Shuffle ? "Shuffle: on" : "Shuffle: off";
-            AutomationProperties.SetName(shuffle, media.Shuffle ? "Turn shuffle off" : "Shuffle");
+            shuffle.Visibility = repeat.Visibility = media.CanShuffle ? Visibility.Visible : Visibility.Collapsed;
+            shuffle.Foreground = media.Shuffled ? colors.Ink : colors.Soft;
+            shuffle.Background = media.Shuffled ? colors.Faint : Brushes.Transparent;
+            shuffle.ToolTip = media.Shuffled ? "Shuffle: on" : "Shuffle: off";
+            AutomationProperties.SetName(shuffle, media.Shuffled ? "Turn shuffle off" : "Shuffle");
             bool one = media.Repeat == "ONE", all = media.Repeat == "ALL";
             repeat.Content = one ? "\uE8ED" : "\uE8EE";
             repeat.Foreground = one || all ? colors.Ink : colors.Soft;
             repeat.Background = one || all ? colors.Faint : Brushes.Transparent;
             repeat.ToolTip = one ? "Repeat: this song" : all ? "Repeat: all" : "Repeat: off";
             AutomationProperties.SetName(repeat, one ? "Repeat: this song" : all ? "Repeat: all" : "Repeat: off");
+            if (big)
+            {
+                sourceName.Text = media.SourceName;
+                bool several = media.HasMedia && media.Sources.Count > 1;
+                sources.Visibility = media.HasMedia ? Visibility.Visible : Visibility.Hidden;
+                sources.IsHitTestVisible = sources.Focusable = several;
+                sourceMore.Visibility = several ? Visibility.Visible : Visibility.Collapsed;
+                AutomationProperties.SetName(sources, several ? "Playing in " + media.SourceName + ". Switch app" : "Playing in " + media.SourceName);
+                volumeRow.Visibility = media.Volume >= 0 ? Visibility.Visible : Visibility.Hidden;
+                bool off = media.Muted || media.Volume == 0;
+                mute.Content = off ? "\uE74F" : media.Volume < 50 ? "\uE993" : "\uE767";
+                mute.ToolTip = media.Muted ? "Unmute" : "Mute";
+                AutomationProperties.SetName(mute, media.Muted ? "Unmute" : "Mute");
+                showingVolume = true;
+                volume.Value = Math.Max(0, media.Volume);
+                volume.Opacity = media.Muted ? 0.4 : 1;
+                showingVolume = false;
+            }
+            else seek.Visibility = media.HasMedia ? Visibility.Visible : Visibility.Hidden;
             RenderTime();
         }
+
+        // Solid, because the cover's shadow lies right behind it.
+        static Brush NoCover(bool light) { byte c = light ? (byte)226 : (byte)52; return Frozen(255, c); }
 
         static Brush Frozen(byte a, byte rgb) { var b = new SolidColorBrush(Color.FromArgb(a, rgb, rgb, rgb)); b.Freeze(); return b; }
 

@@ -26,6 +26,14 @@ namespace NowPlayingWidget
             return DwmSetWindowAttribute(h, 38, ref mica, 4) == 0;
         }
 
+        [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+        // The inside of a window, in device pixels.
+        public static System.Windows.Size ClientSize(IntPtr h)
+        {
+            RECT r;
+            return GetClientRect(h, out r) ? new System.Windows.Size(r.Right - r.Left, r.Bottom - r.Top) : new System.Windows.Size();
+        }
+
         public const int SW_HIDE = 0, SW_SHOWNOACTIVATE = 4;
 
         // Is a full-screen app, game or presentation in front? Windows' own "busy" signal is the
@@ -33,7 +41,8 @@ namespace NowPlayingWidget
         // so the window in front must really cover its whole screen too.
         static readonly uint OwnProcess = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
 
-        public static bool FullScreenAppOn(out string why)
+        // Only counts on the screen that taskbar is on.
+        public static bool FullScreenAppOn(IntPtr taskbar, out string why)
         {
             why = "";
             int state;
@@ -48,6 +57,7 @@ namespace NowPlayingWidget
             RECT r;
             var m = new MONITORINFO { Size = Marshal.SizeOf(typeof(MONITORINFO)) };
             if (!IsWindowVisible(front) || !GetWindowRect(front, out r) || !GetMonitorInfo(MonitorFromWindow(front, 2), ref m)) return false;
+            if (MonitorFromWindow(front, 2) != MonitorFromWindow(taskbar, 2)) return false;
             if (r.Left > m.Monitor.Left || r.Top > m.Monitor.Top || r.Right < m.Monitor.Right || r.Bottom < m.Monitor.Bottom) return false;
 
             var name = new StringBuilder(64);
@@ -61,6 +71,82 @@ namespace NowPlayingWidget
         [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int Size; public RECT Monitor, Work; public uint Flags; }
         const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
         [ThreadStatic] static StringBuilder exePathBuffer;
+
+        public static string ProcessPath(uint pid)
+        {
+            IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (h == IntPtr.Zero) return "";
+            try
+            {
+                var path = new StringBuilder(1024);
+                int length = path.Capacity;
+                return QueryFullProcessImageName(h, 0, path, ref length) ? path.ToString() : "";
+            }
+            finally { CloseHandle(h); }
+        }
+
+        // The Store identity of a program, or "" for ordinary ones.
+        public static string AppId(uint pid)
+        {
+            IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (h == IntPtr.Zero) return "";
+            try
+            {
+                var id = new StringBuilder(256);
+                int length = id.Capacity;
+                return GetApplicationUserModelId(h, ref length, id) == 0 ? id.ToString() : "";
+            }
+            finally { CloseHandle(h); }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(IntPtr process, ref int length, StringBuilder id);
+
+        // One taskbar, and the screen it is on.
+        public class Taskbar { public IntPtr Handle; public string Screen; public bool Main; }
+
+        public static System.Collections.Generic.List<Taskbar> Taskbars()
+        {
+            var all = new System.Collections.Generic.List<Taskbar>();
+            IntPtr bar = FindWindow("Shell_TrayWnd", null);
+            if (bar != IntPtr.Zero) all.Add(new Taskbar { Handle = bar, Screen = ScreenOf(bar).Name, Main = true });
+            for (bar = IntPtr.Zero; (bar = FindWindowEx(IntPtr.Zero, bar, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero; )
+                all.Add(new Taskbar { Handle = bar, Screen = ScreenOf(bar).Name });
+            return all;
+        }
+
+        public static MONITORINFOEX ScreenOf(IntPtr h)
+        {
+            var info = new MONITORINFOEX { Size = Marshal.SizeOf(typeof(MONITORINFOEX)) };
+            GetMonitorInfo(MonitorFromWindow(h, 2), ref info);
+            return info;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct MONITORINFOEX { public int Size; public RECT Monitor, Work; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; }
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFOEX info);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
+
+        public delegate void WinEventProc(IntPtr hook, uint what, IntPtr window, int obj, int child, uint thread, uint time);
+        [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint from, uint to, IntPtr module, WinEventProc call, uint process, uint thread, uint flags);
+        [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
+        // Calls back whenever windows of that window's thread move, such as a taskbar sliding away.
+        public static IntPtr WatchMoves(IntPtr window, WinEventProc call)
+        {
+            uint pid, thread = GetWindowThreadProcessId(window, out pid);
+            const uint LocationChange = 0x800B;
+            return SetWinEventHook(LocationChange, LocationChange, IntPtr.Zero, call, pid, thread, 0);
+        }
+
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr h, int id, int modifiers, int key);
+        [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+        [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr h, IntPtr area, IntPtr region, int flags);
+        public delegate IntPtr KeyboardProc(int code, IntPtr message, IntPtr info);
+        [DllImport("user32.dll")] public static extern IntPtr SetWindowsHookEx(int kind, KeyboardProc proc, IntPtr module, int thread);
+        [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);
+        [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr info);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string name);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern short VkKeyScan(char c);
+        [DllImport("user32.dll")] public static extern int MapVirtualKey(int code, int kind);
 
         // Cheaply checks a single PID's executable filename without snapshotting all running processes.
         public static bool ProcessNameEquals(uint pid, string exeName)

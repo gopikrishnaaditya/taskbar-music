@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -16,23 +17,26 @@ using Microsoft.Win32;
 
 namespace NowPlayingWidget
 {
-    class MusicPanel : Window
+    partial class MusicPanel : Window
     {
         const double PanelWidth = 400, PanelHeight = 680, Gap = 12;
+        double panelHeight = PanelHeight; // less on a small screen
         static readonly FontFamily Icons = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
 
+        const double Edge = 16; // where text and covers start, on every page; rows reach 6 further for their hover
         readonly MediaSource media;
-        readonly BrowserLink link;
-        readonly Brush ink, soft, faint, hover, stroke, control, accent, onAccent;
+        readonly PlayerLink link;
+        readonly Brush ink, soft, faint, bone, hover, stroke, control, accent, onAccent;
 
         readonly Dictionary<string, Button> tabs = new Dictionary<string, Button>();
-        readonly StackPanel body = new StackPanel { Margin = new Thickness(12, 4, 12, 12) };
+        readonly StackPanel body = new StackPanel { Margin = new Thickness(Edge - 6, 4, Edge - 6, 12) };
         readonly ScrollViewer scroll;
         readonly TextBox query = new TextBox();
         readonly Border searchBox;
         readonly Stack<Action> back = new Stack<Action>();
         readonly Action<Button> flat;
-        readonly ControlTemplate flatTemplate, roundTemplate, pillTemplate;
+        Style focusRing;
+        readonly ControlTemplate flatTemplate, roundTemplate, plainTemplate, accentTemplate;
         readonly Dictionary<string, Border> tabMarks = new Dictionary<string, Border>();
         // Album art first: the playing cover, blurred, fills the panel. The big player scrolls
         // natively with the page (zero layout resize or scroll-offset clamping); the compact player,
@@ -40,14 +44,12 @@ namespace NowPlayingWidget
         readonly PanelColors colors;
         readonly PlayerView bigPlayer, smallPlayer;
         readonly Grid backdrop = new Grid();
-        readonly Border stickyBackdrop = new Border { VerticalAlignment = VerticalAlignment.Top, ClipToBounds = true, Opacity = 0, IsHitTestVisible = false };
-        readonly Border stickyWash = new Border { Height = PanelHeight, VerticalAlignment = VerticalAlignment.Top };
-        readonly Border stickyTint = new Border { VerticalAlignment = VerticalAlignment.Top };
-        readonly Border stickyDivider = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+        readonly Border stickyBackdrop = new Border { VerticalAlignment = VerticalAlignment.Top, Opacity = 0, IsHitTestVisible = false };
         readonly Border bigHost = new Border();
-        readonly Border smallHost = new Border { VerticalAlignment = VerticalAlignment.Top, Opacity = 0, IsHitTestVisible = false, Margin = new Thickness(0, 0, 8, 0) };
+        readonly Border smallHost = new Border { VerticalAlignment = VerticalAlignment.Top, Opacity = 0, IsHitTestVisible = false };
         readonly Border stickySpacer = new Border();
-        readonly StackPanel headerHost = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 8, 0) };
+        readonly StackPanel headerHost = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+        readonly Grid stickyWash = new Grid();
         readonly TranslateTransform headerSlide = new TranslateTransform();
         readonly List<ScaleTransform> activeBars = new List<ScaleTransform>();
         readonly TextBlock searchHint;
@@ -75,7 +77,7 @@ namespace NowPlayingWidget
 
         public bool Light { get; private set; }
 
-        public MusicPanel(MediaSource media, BrowserLink link, bool light)
+        public MusicPanel(MediaSource media, PlayerLink link, bool light)
         {
             this.media = media;
             this.link = link;
@@ -85,6 +87,7 @@ namespace NowPlayingWidget
             ink = Frozen(light ? (byte)228 : (byte)255, i);
             soft = Frozen(light ? (byte)185 : (byte)215, i); // stronger than usual: it sits on the cover
             faint = Frozen(light ? (byte)15 : (byte)21, i);
+            bone = Frozen(light ? (byte)26 : (byte)21, i);
             hover = Frozen(light ? (byte)9 : (byte)15, i);
             stroke = Frozen(light ? (byte)15 : (byte)18, i);
             control = Frozen(light ? (byte)179 : (byte)15, 255);
@@ -93,14 +96,14 @@ namespace NowPlayingWidget
             accent = accentBrush;
             onAccent = light ? Brushes.White : Brushes.Black;
 
-            Title = "YouTube Music panel";
+            Title = "Now Playing panel";
             Background = Brushes.Transparent;
             WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(0), GlassFrameThickness = new Thickness(-1), UseAeroCaptionButtons = false });
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = false;
             Topmost = true;
             Width = PanelWidth;
-            Height = PanelHeight;
+            Height = panelHeight;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
             FontSize = 14;
             Foreground = ink;
@@ -109,17 +112,40 @@ namespace NowPlayingWidget
             Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Parse(ScrollStyle));
 
             flatTemplate = FlatTemplate(6, i);
-            roundTemplate = FlatTemplate(20, (byte)(light ? 255 : 0));
-            pillTemplate = FlatTemplate(17, i);
-            flat = b => { b.Template = flatTemplate; b.Background = Brushes.Transparent; b.Foreground = ink; b.Cursor = Cursors.Hand; b.HorizontalContentAlignment = HorizontalAlignment.Stretch; };
+            roundTemplate = FlatTemplate(20, (byte)(light ? 255 : 0), false, true);
+            plainTemplate = FlatTemplate(4, i, true);
+            accentTemplate = FlatTemplate(4, (byte)(light ? 255 : 0));
+            flat = b => { b.Template = flatTemplate; b.Background = Brushes.Transparent; b.Foreground = ink; b.Cursor = Cursors.Hand; b.HorizontalContentAlignment = HorizontalAlignment.Stretch; b.FocusVisualStyle = focusRing; };
+            focusRing = FocusRing(ink);
 
-            // Header tabs evenly distributed across the panel width.
-            var header = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 5, Margin = new Thickness(8, 2, 8, 6) };
+            // Tabs start at the same edge as everything below them.
+            var header = musicTabs;
             AddTab(header, "Home", () => ShowRequest("Home", "home", null));
             AddTab(header, "Playlists", () => ShowRequest("Playlists", "playlists", null));
             AddTab(header, "Search", ShowSearch);
             AddTab(header, "Queue", () => { pageSong = media.Id; ShowRequest("Queue", "queue", null); });
-            AddTab(header, "Lyrics", () => { pageSong = media.Id; ShowRequest("Lyrics", "lyrics", null); });
+            AddTab(header, "Lyrics", () =>
+            {
+                pageSong = media.Id;
+                if (media.HasMedia && !media.FromPlayer) { loadId++; current = () => Open("Lyrics"); Message("Lyrics are for songs played in this widget. This one is playing " + media.Where + "."); }
+                else ShowRequest("Lyrics", "lyrics", null);
+            });
+            lineTimer.Tick += (s, e) => SyncLyrics();
+
+            tabActions["Source"] = ShowSource;
+            tabActions["Settings"] = ShowSettings;
+            settingsButton = IconButton("\uE713", "Settings", 14, () => { if (currentTab == "Settings") Open(HomeTab); else Open("Settings"); });
+            settingsButton.ToolTip = "Settings";
+            settingsButton.Foreground = soft;
+            settingsButton.Width = settingsButton.Height = 34;
+            lettersButton = IconButton("\uE8C1", "Show in English letters", 15, () => { Settings.UseEnglishLyrics(!Settings.EnglishLyrics); WriteLyrics(); });
+            lettersButton.Width = lettersButton.Height = 34;
+            lettersButton.Visibility = Visibility.Collapsed;
+            var headerCell = new Grid();
+            headerCell.Children.Add(musicTabs);
+            headerCell.Children.Add(sourceName);
+            var headerRow = Columns(new UIElement[] { headerCell, lettersButton, settingsButton }, 0);
+            headerRow.Margin = new Thickness(Edge - 10, 2, Edge - 10, 6);
 
             query.BorderThickness = new Thickness(0);
             query.Background = Brushes.Transparent;
@@ -164,20 +190,20 @@ namespace NowPlayingWidget
             searchRow.Children.Add(glass);
             searchRow.Children.Add(searchClear);
             searchRow.Children.Add(inputLayer);
-            searchBox = new Border { Background = control, BorderBrush = stroke, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Height = 36, Padding = new Thickness(11, 0, 6, 0), Margin = new Thickness(12, 2, 12, 8), Child = searchRow, Visibility = Visibility.Collapsed };
+            searchBox = new Border { Background = control, BorderBrush = stroke, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Height = 36, Padding = new Thickness(11, 0, 6, 0), Margin = new Thickness(Edge, 2, Edge, 8), Child = searchRow, Visibility = Visibility.Collapsed };
             // Windows text boxes get an accent line underneath while you type.
             query.GotKeyboardFocus += (s, e) => { searchBox.BorderBrush = accent; searchBox.BorderThickness = new Thickness(1, 1, 1, 2); };
             query.LostKeyboardFocus += (s, e) => { searchBox.BorderBrush = stroke; searchBox.BorderThickness = new Thickness(1); };
 
             colors = new PanelColors { Ink = ink, Soft = soft, Faint = Frozen(light ? (byte)38 : (byte)52, i), Light = light };
-            var solidRound = FlatTemplate(26, (byte)(255 - i));
-            bigPlayer = new PlayerView(true, media, link, colors, IconButton, solidRound);
-            smallPlayer = new PlayerView(false, media, link, colors, IconButton, solidRound, ExpandPlayer);
+            var solidRound = FlatTemplate(26, (byte)(255 - i), false, true);
+            bigPlayer = new PlayerView(true, media, colors, IconButton, solidRound, null, ShowSources);
+            smallPlayer = new PlayerView(false, media, colors, IconButton, solidRound, ExpandPlayer);
             bigHost.Child = bigPlayer.Root;
             smallHost.Child = smallPlayer.Root;
 
             headerHost.RenderTransform = headerSlide;
-            headerHost.Children.Add(header);
+            headerHost.Children.Add(headerRow);
             headerHost.Children.Add(searchBox);
 
             bigHeight = Measure(bigPlayer.Root);
@@ -189,7 +215,7 @@ namespace NowPlayingWidget
             scrollContent.Children.Add(bigHost);
             scrollContent.Children.Add(stickySpacer);
             scrollContent.Children.Add(body);
-            scroll = new ScrollViewer { Content = scrollContent, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+            scroll = new ScrollViewer { Content = scrollContent, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Template = (ControlTemplate)Resources["ScrollOver"] };
 
             // Clicking something half off-screen shouldn't jolt the page;
             // keyboard users still get scrolled to what they move to.
@@ -201,7 +227,9 @@ namespace NowPlayingWidget
                 if (e.Delta == 0 || Keyboard.Modifiers == ModifierKeys.Shift) return;
                 e.Handled = true;
                 ScrollVerticalBy(e.Delta);
+                Reading();
             };
+            scroll.AddHandler(System.Windows.Controls.Primitives.Thumb.DragDeltaEvent, new System.Windows.Controls.Primitives.DragDeltaEventHandler((s, e) => Reading()));
             scroll.ScrollChanged += (s, e) =>
             {
                 if (!smoothScrolling && Math.Abs(e.VerticalChange) > 0) scrollTarget = scroll.VerticalOffset;
@@ -218,17 +246,13 @@ namespace NowPlayingWidget
                 UpdateStickyHeader();
             };
 
-            // Frosted wash aligned pixel-for-pixel behind the pinned compact player + tabs.
-            var stickyClip = new Grid { Height = PanelHeight, VerticalAlignment = VerticalAlignment.Top };
-            stickyTint.Background = Frozen(light ? (byte)85 : (byte)65, light ? (byte)255 : (byte)0);
-            stickyTint.Height = PanelHeight;
-            stickyClip.Children.Add(stickyWash);
-            stickyClip.Children.Add(stickyTint);
-            stickyDivider.Background = Frozen(light ? (byte)24 : (byte)28, light ? (byte)0 : (byte)255);
-            var stickyBackHost = new Grid();
-            stickyBackHost.Children.Add(stickyClip);
-            stickyBackHost.Children.Add(stickyDivider);
-            stickyBackdrop.Child = stickyBackHost;
+            // Opaque, so scrolled pages never show through behind the compact player or tabs, and
+            // coloured like the page itself, so there is no seam.
+            stickyBackdrop.Background = new SolidColorBrush(light ? Color.FromRgb(243, 243, 243) : Color.FromRgb(32, 32, 32));
+            stickyBackdrop.Background.Freeze();
+            stickyBackdrop.BorderThickness = new Thickness(0, 0, 0, 1);
+            stickyBackdrop.BorderBrush = stroke;
+            stickyBackdrop.Child = stickyWash;
 
             var stickyChrome = new Grid { VerticalAlignment = VerticalAlignment.Top };
             stickyChrome.Children.Add(stickyBackdrop);
@@ -242,9 +266,11 @@ namespace NowPlayingWidget
             Content = root;
             UpdateStickyHeader();
 
-            Deactivated += (s, e) => { Log.Info("Panel closed: another window became active"); Hide(); };
+            Deactivated += (s, e) => { if (AppData.Profile.Length > 0) return; Log.Info("Panel closed: another window became active"); Hide(); };
+            PreviewKeyDown += (s, e) => Shortcuts(e);
             KeyDown += (s, e) =>
             {
+                if (e.Key == Key.Space && media.HasMedia && !query.IsKeyboardFocused) { e.Handled = true; media.Toggle(); }
                 if (e.Key == Key.Escape) Hide();
                 if (e.Key == Key.Back && !query.IsKeyboardFocused) GoBack();
             };
@@ -258,9 +284,15 @@ namespace NowPlayingWidget
                 {
                     tick.Start();
                     UpdateBarAnimations();
+                    media.ReadVolume();
+                    SyncLyrics();
+                    Breathe();
                 }
                 else
                 {
+                    lineTimer.Stop();
+                    if (repaint != null) repaint.Stop();
+                    StopRecording();
                     tick.Stop();
                     StopSmoothScroll();
                     StopAnimations();
@@ -268,19 +300,22 @@ namespace NowPlayingWidget
             };
             Action changed = () => { if (IsVisible) RenderPlayer(); };
             media.Changed += changed;
-            link.ConnectionChanged += LinkChanged;
-            Closed += (s, e) => { tick.Stop(); StopSmoothScroll(); StopAnimations(); media.Changed -= changed; link.ConnectionChanged -= LinkChanged; };
+            link.Changed += LinkChanged;
+            Action settings = () => { if (currentTab == "Settings" && IsVisible) ShowSettings(); };
+            Settings.Changed += settings;
+            Closed += (s, e) => { if (repaint != null) repaint.Stop(); tick.Stop(); lineTimer.Stop(); StopSmoothScroll(); StopAnimations(); media.Changed -= changed; link.Changed -= LinkChanged; Settings.Changed -= settings; };
         }
 
         bool closingForGood;
         public void CloseForGood() { closingForGood = true; Close(); }
 
-        void LinkChanged() { if (current != null) current(); }
+        void LinkChanged() { SyncTabs(); if (current != null && (IsVisible || currentTab != "Settings")) current(); }
 
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
-            var source = (HwndSource)PresentationSource.FromVisual(this);
+            // By handle: the window is created before it has any content, so FromVisual finds nothing yet.
+            var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             source.CompositionTarget.BackgroundColor = Colors.Transparent;
             if (!Native.UseMica(source.Handle, !Light))
                 Background = new SolidColorBrush(Light ? Color.FromRgb(243, 243, 243) : Color.FromRgb(32, 32, 32)); // older Windows
@@ -295,34 +330,81 @@ namespace NowPlayingWidget
             return Color.FromRgb(shades[at], shades[at + 1], shades[at + 2]);
         }
 
-        // left and bottom are in device pixels, directly above the widget.
-        public void OpenAt(double left, double bottom, double scale)
+        public void Redraw()
         {
-            var screen = SystemParameters.WorkArea;
-            Left = Math.Max(screen.Left + Gap, Math.Min(left / scale, screen.Right - Width - Gap));
-            Top = Math.Max(screen.Top, bottom / scale - Height - Gap);
+            InvalidateVisual();
+            UpdateLayout();
+        }
+
+        // Everything here is in device pixels: directly above the widget, on the widget's own screen.
+        public void OpenAt(int left, int bottom, double scale, Native.RECT screen)
+        {
+            var handle = new WindowInteropHelper(this).EnsureHandle();
+            int gap = (int)(Gap * scale), width = (int)Math.Round(PanelWidth * scale);
+            bottom = Math.Min(bottom, screen.Bottom);
+            int height = Math.Min((int)Math.Round(PanelHeight * scale), bottom - screen.Top - 2 * gap);
+            if (panelHeight != height / scale) stickyBackdrop.Height = 0; // its picture is cut to fit the panel
+            panelHeight = height / scale;
+            int x = Math.Max(screen.Left + gap, Math.Min(left, screen.Right - width - gap)), y = bottom - height - gap;
+            if (AppData.Profile.Length > 0) x = -5000; // a test copy stays out of the way
+            // Twice, because Windows resizes the window when it arrives on a screen with another scale.
+            for (int n = 0; n < 2; n++) Native.SetWindowPos(handle, IntPtr.Zero, x, y, width, height, Native.SWP_NOACTIVATE | Native.SWP_NOZORDER);
             // Fresh open starts expanded (unless the user left Search open).
             if (!IsVisible)
             {
                 compactMode = false;
-                forceCompactTab = currentTab == "Search";
+                forceCompactTab = currentTab == "Search" || currentTab == "Lyrics";
                 SyncSpacer();
-                ApplyScrollMode();
             }
+            if (!IsVisible && currentTab == "Settings") currentTab = null;
+            // Populate player, tab selection, and initial page BEFORE Show() so Frame 1 is never empty
+            // or showing uninitialized defaults (all 5 tab bars / blank cover shadow).
+            RenderPlayer();
+            bool stale = shownPage == null || DateTime.Now - loadedAt > TimeSpan.FromMinutes(10);
+            if (currentTab == null) Open(HomeTab);
+            else if (back.Count == 0 && (currentTab == "Queue" || currentTab != "Search" && stale)) Open(currentTab);
+            else if (!IsVisible) ApplyScrollMode();
+            UpdateStickyHeader();
+
+            if (AppData.Profile.Length > 0) ShowActivated = false;
             Show();
-            bool front = Activate();
+            RepaintSoon();
+            bool front = AppData.Profile.Length > 0 || Activate();
             Log.Info("Panel opened" + (front ? "" : " (Windows kept another window in front)"));
             if (SystemParameters.ClientAreaAnimation)
             {
                 var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-                slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(40, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+                slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
             }
-            RenderPlayer();
-            UpdateStickyHeader();
-            // Keep the page you left, unless it has gone stale. The queue changes most, so always refresh that.
-            bool stale = shownPage == null || DateTime.Now - loadedAt > TimeSpan.FromMinutes(10);
-            if (currentTab == null) Open("Home");
-            else if (back.Count == 0 && (currentTab == "Queue" || currentTab != "Search" && stale)) Open(currentTab);
+            // Commit a clean layout pass after Show so Mica never shows an empty frame until scroll.
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                UpdateStickyHeader();
+                InvalidateVisual();
+            }), DispatcherPriority.Render);
+        }
+
+        // Now and then Windows drops the first picture of a window that just opened, and WPF, which only redraws
+        // what changes, would leave the panel blank until you touch it. So it is drawn once more in full.
+        DispatcherTimer repaint;
+        void RepaintSoon()
+        {
+            if (repaint != null) repaint.Stop();
+            int left = 2;
+            var again = repaint = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            again.Tick += (s, e) =>
+            {
+                var source = PresentationSource.FromVisual(this) as HwndSource;
+                if (source != null)
+                {
+                    // Any change to the background marks the whole window for redrawing.
+                    source.CompositionTarget.BackgroundColor = left == 2 ? Color.FromArgb(0, 1, 1, 1) : Colors.Transparent;
+                    Native.RedrawWindow(source.Handle, IntPtr.Zero, IntPtr.Zero, 1);
+                }
+                if (--left == 0) again.Stop();
+                else again.Interval = TimeSpan.FromMilliseconds(380);
+            };
+            again.Start();
         }
 
         // ---- Pages ---------------------------------------------------------------------------------
@@ -332,12 +414,13 @@ namespace NowPlayingWidget
 
         void AddTab(Panel header, string name, Action open)
         {
-            var mark = new Border { Width = 18, Height = 3, CornerRadius = new CornerRadius(1.5), Background = accent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom };
+            var mark = new Border { Width = 18, Height = 3, CornerRadius = new CornerRadius(1.5), Background = accent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Hidden };
             var label = new TextBlock { Text = name, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             var face = new Grid { Height = 36 };
+            face.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = FontWeights.SemiBold, Visibility = Visibility.Hidden }); // keeps the others still when this one turns bold
             face.Children.Add(label);
             face.Children.Add(mark);
-            var b = new Button { Content = face, Padding = new Thickness(4, 0, 4, 0), Margin = new Thickness(1, 0, 1, 0) };
+            var b = new Button { Content = face, Padding = new Thickness(10, 0, 10, 0) };
             flat(b);
             b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             AutomationProperties.SetName(b, name);
@@ -351,9 +434,12 @@ namespace NowPlayingWidget
 
         void Open(string tab)
         {
+            loadId++; // the page you are leaving may still be loading
             currentTab = tab;
-            forceCompactTab = tab == "Search";
+            forceCompactTab = tab == "Search" || tab == "Settings" || tab == "Lyrics";
             back.Clear();
+            settingsButton.Foreground = tab == "Settings" ? ink : soft;
+            settingsButton.Background = tab == "Settings" ? hover : Brushes.Transparent;
             foreach (var t in tabs)
             {
                 bool active = t.Key == tab;
@@ -370,6 +456,7 @@ namespace NowPlayingWidget
 
         void ShowSearch()
         {
+            loadId++;
             current = ShowSearch;
             query.Focus();
             query.SelectAll();
@@ -397,62 +484,93 @@ namespace NowPlayingWidget
 
         async void ShowRequest(string heading, string name, Dictionary<string, object> args)
         {
-            current = () => ShowRequest(heading, name, args);
+            var item = opened; // Back must bring back this page's own cover too
+            current = () => { opened = item; ShowRequest(heading, name, args); };
             int id = ++loadId;
-            if (!link.Connected)
+            if (link.Player == null)
             {
-                Message(link.EverLinked ? "Your browser isn't connected." : "Add the extension to your browser to see your music here.", "Open YouTube Music", BrowserLink.OpenYouTubeMusic);
+                Message("Your mixes, playlists, search and lyrics can play right here in the widget.", "Use YouTube Music here", () => Settings.UsePlayer(true));
                 return;
             }
+            string song = media.Id, key = PageCache.Key(name, args, song);
+            var kept = PageCache.Get(key, link.Player);
+            if (kept != null)
+            {
+                ShowData(kept.Data, name);
+                loadedAt = kept.At.ToLocalTime();
+                if (kept.Fresh) { if (name == "home") Warm(); return; }
+            }
             // Refreshing a page that is already on screen should not flash.
-            if (shownPage != name || name == "browse" || name == "search") Skeleton(name);
+            bool empty = kept == null && (shownPage != name || shownAccount != link.Player.Account || name == "browse" || name == "search");
             try
             {
-                var data = await link.Request(name, args);
+                var asked = link.Request(name, args);
+                // An answer that is nearly there needs no placeholder.
+                if (empty && link.Player.Ready) await Task.WhenAny(asked, Task.Delay(90));
+                if (empty && id == loadId && !asked.IsCompleted) Skeleton(name);
+                var data = await asked;
+                var lists = Json.Object(data, "playlists"); // Home brings them along
+                data.Remove("playlists");
+                if (lists != null)
+                {
+                    lists["account"] = Json.Text(data, "account");
+                    PageCache.Put("playlists", lists, link.Player);
+                }
+                // The player may have moved on to another song meanwhile.
+                bool changed = PageCache.Put(name == "lyrics" ? PageCache.Key(name, args, Json.Text(data, "id")) : key, data, link.Player);
                 if (id != loadId) return;
                 loadedAt = DateTime.Now;
-                if (name == "lyrics") ShowLyrics(data);
-                else ShowPage(data, name);
+                // Never swap what you are pointing at or have scrolled to; the new version is there next time.
+                bool inUse = kept != null && (body.IsMouseOver || body.IsKeyboardFocusWithin || scroll.VerticalOffset > (EffectiveCompact && hasBig ? Travel : 0) + 4);
+                if (kept == null || changed && !inUse) ShowData(data, name);
+                if (name == "home") Warm();
             }
             catch (Exception ex)
             {
-                if (id == loadId) Failed(ex, "Try again");
+                if (id == loadId && kept == null) Failed(ex, "Try again");
+                else if (kept != null) Log.Info("Still showing the last " + name + ": " + ex.Message);
             }
         }
 
         void Failed(Exception ex, string button)
         {
-            if (ex.Message == "no-tab") Message("YouTube Music isn't open in your browser.", "Open YouTube Music", OpenTab);
+            if (link.Player != null && ex.Message.StartsWith("Sign in")) Message("Sign in to YouTube Music to see your playlists.", "Sign in", link.Player.SignIn);
+            else if (link.Player != null && ex is TimeoutException) Message(ex.Message + " Open the player to see what it needs, or start it again.", "Open the player", link.Player.Open, "Start again", () => { link.Player.Restart(); if (current != null) current(); });
             else Message(ex.Message, button, () => { if (current != null) current(); });
         }
 
-        async void OpenTab()
+        void ShowData(Dictionary<string, object> data, string name)
         {
-            var page = current;
-            Message("Opening YouTube Music\u2026");
-            try { await link.Request("open"); }
-            catch (Exception) { } // reloading the page below explains what went wrong
-            if (current == page && page != null) page();
+            bool waited = skeletonElement != null;
+            shownAccount = Json.Text(data, "account");
+            if (name == "lyrics") ShowLyrics(data);
+            else ShowPage(data, name);
+            if (waited && IsVisible && SystemParameters.ClientAreaAnimation)
+                body.BeginAnimation(OpacityProperty, new DoubleAnimation(0.25, 1, TimeSpan.FromMilliseconds(160)) { FillBehavior = FillBehavior.Stop });
         }
 
-        void ShowLyrics(Dictionary<string, object> data)
+        // Gets the player going and your playlists ready while you look at Home, so both are there when you want them.
+        async void Warm()
         {
-            string words = Json.Text(data, "text"), source = Json.Text(data, "source");
-            if (words.Length == 0)
+            var player = link.Player;
+            try
             {
-                Message(media.HasMedia ? "YouTube Music has no lyrics for this song." : "Play a song to see its lyrics.");
-                return;
+                await player.WhenReady();
+                var lists = PageCache.Get("playlists", player);
+                if (link.Player != player || !player.SignedIn || lists != null && lists.Fresh) return;
+                var data = await link.Request("playlists");
+                PageCache.Put("playlists", data, link.Player);
             }
-            Clear("lyrics");
-            body.Children.Add(new TextBlock { Text = words, FontSize = 18.5, FontWeight = FontWeights.SemiBold, LineHeight = 29, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 12, 12, 16) });
-            if (source.Length > 0) body.Children.Add(new TextBlock { Text = source, FontSize = 11.5, Foreground = soft, Opacity = 0.85, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 0, 12, 12) });
+            catch (Exception ex) { Log.Info("Could not prepare the playlists: " + ex.Message); }
         }
 
-        string shownPage;
+        string shownPage, shownAccount;
 
         void Clear(string page)
         {
+            StopRecording(); // or every key you type on another page would be taken for the shortcut
             StopAnimations();
+            ForgetLines();
             activeBars.Clear();
             skeletonElement = null;
             body.Children.Clear();
@@ -461,13 +579,14 @@ namespace NowPlayingWidget
                 ApplyScrollMode();
             }
             shownPage = page;
+            Dispatcher.BeginInvoke(new Action(UpdateStickyHeader), DispatcherPriority.Loaded); // once the new page is laid out
         }
 
         void ApplyScrollMode()
         {
             StopSmoothScroll();
             bool wantCompact = EffectiveCompact;
-            body.MinHeight = wantCompact && hasBig ? Math.Max(0, PanelHeight - smallHeight - headerHeight) : 0;
+            body.MinHeight = wantCompact && hasBig ? Math.Max(0, panelHeight - smallHeight - headerHeight) : 0;
             double target = wantCompact && hasBig ? Travel : 0;
             programmaticScroll = true;
             try
@@ -488,18 +607,28 @@ namespace NowPlayingWidget
             ScrollVerticalTo(0, true);
         }
 
-        void Message(string text, string button = null, Action action = null)
+        void Message(string text, string button = null, Action action = null, string other = null, Action otherAction = null)
         {
             Clear(null);
             if (back.Count > 0) body.Children.Add(BackButton());
-            body.Children.Add(new TextBlock { Text = text, Foreground = soft, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(24, 60, 24, 12) });
-            if (button != null) body.Children.Add(Pill(button, action));
+            var glyph = Glyph(currentTab == "Search" ? "\uE721" : currentTab == "Playlists" || currentTab == "Queue" ? "\uE8FD" : "\uE8D6", 32, soft);
+            glyph.Opacity = 0.7;
+            glyph.Margin = new Thickness(0, hasBig && !EffectiveCompact ? 28 : 120, 0, 0);
+            body.Children.Add(glyph);
+            body.Children.Add(new TextBlock { Text = text, Foreground = soft, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(40, 14, 40, 16) });
+            var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            if (button != null) buttons.Children.Add(Push(button, action, true));
+            if (other != null) buttons.Children.Add(Push(other, otherAction));
+            body.Children.Add(buttons);
         }
 
         void ShowPage(Dictionary<string, object> data, string name)
         {
             Clear(name);
             if (name == "browse") AddHero(data);
+            if (name == "home" && link.Player != null && !link.Player.SignedIn) body.Children.Add(Card(SettingRow("Sign in for your mixes", "On Google's page. Search works without it.", Push("Sign in", link.Player.SignIn, true))));
+
+            if (link.Notice.Length > 0) body.Children.Add(Card(new TextBlock { Text = link.Notice, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 12, 14, 12) }));
 
             bool any = false;
             foreach (var section in Json.List(data, "sections"))
@@ -514,16 +643,19 @@ namespace NowPlayingWidget
                 if (heading.Length > 0) body.Children.Add(Heading(heading));
                 foreach (var item in name == "home" ? items.Take(5) : items) body.Children.Add(Row(item));
             }
-            if (!any) body.Children.Add(new TextBlock { Text = name == "queue" ? "The queue is empty. Play something first." : "Nothing to show here.", Foreground = soft, TextAlignment = TextAlignment.Center, Margin = new Thickness(24, 60, 24, 0) });
+            if (!any) body.Children.Add(new TextBlock { Text = name == "queue" ? "The queue is empty. Play something first." : name == "home" ? "YouTube Music sent nothing this widget understands. It may have changed; playback should still work." : "Nothing to show here.", Foreground = soft, TextAlignment = TextAlignment.Center, Margin = new Thickness(24, 60, 24, 0) });
         }
+
+        int playId;
 
         async void Play(string endpoint, int index)
         {
+            int id = ++playId, page = loadId;
             try
             {
                 await link.Request("play", new Dictionary<string, object> { { "play", endpoint }, { "index", index } });
             }
-            catch (Exception ex) { Failed(ex, "Back"); }
+            catch (Exception ex) { if (id == playId && page == loadId) Failed(ex, "Back"); else Log.Info("Could not play that: " + ex.Message); }
         }
 
         void Choose(Dictionary<string, object> item)
@@ -536,13 +668,18 @@ namespace NowPlayingWidget
 
         TextBlock Heading(string text)
         {
-            return new TextBlock { Text = text, FontSize = 18, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 14, 4, 8) };
+            // WPF draws emoji as bare outlines, so headings go without.
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"[\uD83C-\uD83E][\uDC00-\uDFFF]|[\u2600-\u27BF\uFE0F\u200D]", "").Trim();
+            return new TextBlock { Text = text, FontSize = 18, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 16, 4, 6) };
         }
 
         Button Row(Dictionary<string, object> item)
         {
             bool list = Json.Text(item, "browseId").Length > 0, now = Json.Flag(item, "current");
-            string name = Json.Text(item, "title"), sub = Json.Text(item, "subtitle");
+            string name = Json.Text(item, "title"), sub = Json.Text(item, "subtitle"), length = Json.Text(item, "length");
+            // Search puts the length at the end of the subtitle; it belongs in the column on the right.
+            var tail = length.Length > 0 ? null : System.Text.RegularExpressions.Regex.Match(sub, @"\s*\u2022\s*((\d+:)?\d?\d:\d\d)$");
+            if (tail != null && tail.Success) { length = tail.Groups[1].Value; sub = sub.Substring(0, tail.Index); }
             var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 8, 0) };
             words.Children.Add(new TextBlock { Text = name, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = now ? FontWeights.SemiBold : FontWeights.Normal, Foreground = now ? accent : ink });
             if (sub.Length > 0) words.Children.Add(new TextBlock { Text = sub, FontSize = 12, Foreground = soft, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) });
@@ -555,13 +692,13 @@ namespace NowPlayingWidget
             UIElement end;
             string playAll = Json.Text(item, "play");
             if (list && playAll.Length > 0) end = IconButton("\uE768", "Play " + name, 13, () => Play(playAll, 0));
-            else end = new TextBlock { Text = Json.Text(item, "length"), FontSize = 11.5, Foreground = soft, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+            else end = new TextBlock { Text = length, FontSize = 12, Foreground = soft, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
             var b = new Button { Content = Columns(new[] { picture, words, end }, 1), Padding = new Thickness(6) };
             flat(b);
             if (now)
             {
                 b.Background = hover;
-                picture.Children.Add(new Border { Width = 3, Height = 18, CornerRadius = new CornerRadius(1.5), Background = accent, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(2, 0, 0, 0) });
+                picture.Children.Add(new Border { Width = 3, Height = 18, CornerRadius = new CornerRadius(1.5), Background = accent, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-5, 0, 0, 0) }); // beside the cover, not on it
             }
             else if (shade != null) ShowOnHover(b, shade);
             AutomationProperties.SetName(b, name);
@@ -595,14 +732,14 @@ namespace NowPlayingWidget
                 stack.Children.Add(picture);
                 stack.Children.Add(new TextBlock { Text = name, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 8, 0, 1) });
                 stack.Children.Add(new TextBlock { Text = Json.Text(it, "subtitle"), FontSize = 12, Foreground = soft, TextTrimming = TextTrimming.CharacterEllipsis });
-                var b = new Button { Content = stack, Padding = new Thickness(5), VerticalAlignment = VerticalAlignment.Top };
+                var b = new Button { Content = stack, Padding = new Thickness(6), VerticalAlignment = VerticalAlignment.Top };
                 flat(b);
                 AutomationProperties.SetName(b, name);
                 if (quick != null) ShowOnHover(b, quick);
                 b.Click += (s, e) => Choose(it);
                 row.Children.Add(b);
             }
-            var strip = new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+            var strip = new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(0, 0, 6 - Edge, 0) }; // runs off the edge, so it is clear there is more
             // The wheel should move the page smoothly, not get stuck on a row of cards.
             strip.PreviewMouseWheel += (s, e) =>
             {
@@ -610,7 +747,7 @@ namespace NowPlayingWidget
                 if (Keyboard.Modifiers == ModifierKeys.Shift) strip.ScrollToHorizontalOffset(strip.HorizontalOffset - e.Delta);
                 else ScrollVerticalBy(e.Delta);
             };
-            const double step = (CardSize + 10) * 2;
+            const double step = (CardSize + 12) * 2;
             var head = Heading(heading);
             var left = IconButton("\uE76B", "Scroll " + heading + " left", 10, () => SmoothScrollHorizontal(strip, -step));
             var right = IconButton("\uE76C", "Scroll " + heading + " right", 10, () => SmoothScrollHorizontal(strip, step));
@@ -630,7 +767,7 @@ namespace NowPlayingWidget
             {
                 Width = size,
                 Height = size,
-                CornerRadius = new CornerRadius(size > 60 ? 8 : 5),
+                CornerRadius = new CornerRadius(size > 60 ? 8 : 4),
                 Background = faint,
                 BorderThickness = new Thickness(1),
                 BorderBrush = Frozen(Light ? (byte)18 : (byte)28, Light ? (byte)0 : (byte)255),
@@ -644,10 +781,18 @@ namespace NowPlayingWidget
 
         static async void Fill(Border b, string url, int pixels)
         {
-            var image = await Images.Load(url, pixels);
+            var loading = Images.Load(url, pixels);
+            bool late = !loading.IsCompleted;
+            var image = await loading;
             if (image == null) return;
-            b.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
-            b.Child = null;
+            var picture = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+            if (!late || !SystemParameters.ClientAreaAnimation) { b.Background = picture; b.Child = null; return; }
+            // Fades in over the grey placeholder.
+            var layer = new Border { Background = picture, CornerRadius = b.CornerRadius };
+            b.Child = layer;
+            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180));
+            fade.Completed += (s, e) => { if (b.Child == layer) { b.Background = picture; b.Child = null; } };
+            layer.BeginAnimation(OpacityProperty, fade);
         }
 
         // Hidden until the pointer or keyboard reaches the item, with a subtle fade.
@@ -704,26 +849,75 @@ namespace NowPlayingWidget
                 skeletonElement.BeginAnimation(OpacityProperty, null);
         }
 
-        // Grey shapes where content is about to appear.
+        // Grey shapes where content is about to appear, laid out like the page that is coming.
         void Skeleton(string page)
         {
             Clear(null);
+            // The name and cover of what you clicked are known already.
+            if (page == "browse") AddHero(new Dictionary<string, object> { { "title", Json.Text(opened, "title") } });
+            bool artist = page == "browse" && Json.Text(opened, "browseId").StartsWith("UC"), signedIn = link.Player != null && link.Player.SignedIn;
             var all = new StackPanel();
             AutomationProperties.SetName(all, "Loading");
-            if (page == "browse") body.Children.Add(BackButton());
-            for (int n = 0; n < 7; n++)
+            if (page == "lyrics")
+                for (int n = 0; n < 11; n++) all.Children.Add(Bone(new[] { 230, 290, 180, 260, 210, 300, 160 }[n % 7], 16, new Thickness(6, n == 0 ? 20 : 13, 0, 13)));
+            else if (page == "home")
             {
-                var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-                lines.Children.Add(new Border { Height = 11, Width = 190 - n % 3 * 35, CornerRadius = new CornerRadius(5), Background = faint, HorizontalAlignment = HorizontalAlignment.Left });
-                lines.Children.Add(new Border { Height = 9, Width = 120 + n % 2 * 30, CornerRadius = new CornerRadius(4), Background = faint, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) });
-                var row = Columns(new UIElement[] { new Border { Width = 46, Height = 46, CornerRadius = new CornerRadius(4), Background = faint }, lines }, 1);
-                row.Margin = new Thickness(5);
-                all.Children.Add(row);
+                if (!signedIn) all.Children.Add(new Border { Height = 58, CornerRadius = new CornerRadius(8), Background = bone, Margin = new Thickness(6, 0, 6, 0) }); // "Sign in for your mixes"
+                bool cards = signedIn; // your mixes come first then
+                for (int part = 0; part < 2; part++, cards = !cards)
+                {
+                    all.Children.Add(Bone(part == 0 ? 130 : 170, 16, new Thickness(6, 20, 0, 10)));
+                    if (cards) all.Children.Add(BoneCards()); else BoneRows(all, 5);
+                }
+            }
+            else
+            {
+                if (page == "search" || artist) all.Children.Add(Bone(100, 16, new Thickness(6, 20, 0, 10)));
+                BoneRows(all, 9);
             }
             skeletonElement = all;
-            if (IsVisible && SystemParameters.ClientAreaAnimation)
-                all.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0.45, TimeSpan.FromMilliseconds(700)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+            if (IsVisible) Breathe(); // otherwise once the panel shows
             body.Children.Add(all);
+        }
+
+        void Breathe()
+        {
+            if (skeletonElement != null && SystemParameters.ClientAreaAnimation) skeletonElement.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0.5, TimeSpan.FromMilliseconds(850)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } });
+        }
+
+        Border Bone(double width, double height, Thickness margin)
+        {
+            return new Border { Width = width, Height = height, CornerRadius = new CornerRadius(4), Background = bone, HorizontalAlignment = HorizontalAlignment.Left, Margin = margin };
+        }
+
+        void BoneRows(Panel all, int count)
+        {
+            for (int n = 0; n < count; n++)
+            {
+                var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+                lines.Children.Add(Bone(190 - n % 3 * 35, 11, new Thickness()));
+                lines.Children.Add(Bone(120 + n % 2 * 30, 9, new Thickness(0, 8, 0, 0)));
+                var row = Columns(new UIElement[] { Bone(46, 46, new Thickness()), lines }, 1);
+                row.Margin = new Thickness(6);
+                all.Children.Add(row);
+            }
+        }
+
+        UIElement BoneCards()
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            for (int n = 0; n < 3; n++)
+            {
+                var card = new StackPanel { Width = CardSize, Margin = new Thickness(6) };
+                var cover = Bone(CardSize, CardSize, new Thickness());
+                cover.CornerRadius = new CornerRadius(8);
+                card.Children.Add(cover);
+                card.Children.Add(Bone(100, 11, new Thickness(0, 12, 0, 0)));
+                card.Children.Add(Bone(70, 9, new Thickness(0, 8, 0, 4)));
+                row.Children.Add(card);
+            }
+            // As the real ones, these run off the edge.
+            return new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, IsHitTestVisible = false, Margin = new Thickness(0, 0, 6 - Edge, 0) };
         }
 
         void AddHero(Dictionary<string, object> data)
@@ -739,7 +933,7 @@ namespace NowPlayingWidget
                 var playContent = new StackPanel { Orientation = Orientation.Horizontal };
                 playContent.Children.Add(Glyph("\uF5B0", 11, onAccent));
                 playContent.Children.Add(new TextBlock { Text = "Play all", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) });
-                var b = new Button { Content = playContent, Padding = new Thickness(16, 0, 18, 0), Height = 34, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Template = pillTemplate };
+                var b = new Button { Content = playContent, Padding = new Thickness(14, 0, 16, 0), Height = 32, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Template = accentTemplate, FocusVisualStyle = focusRing };
                 b.Background = accent;
                 b.Foreground = onAccent;
                 b.Cursor = Cursors.Hand;
@@ -747,7 +941,7 @@ namespace NowPlayingWidget
                 words.Children.Add(b);
             }
             var hero = Columns(new UIElement[] { Cover(art, 112, "\uE8FD"), words }, 1);
-            hero.Margin = new Thickness(5, 6, 5, 12);
+            hero.Margin = new Thickness(6, 6, 6, 12);
             body.Children.Add(hero);
         }
 
@@ -763,11 +957,13 @@ namespace NowPlayingWidget
             return b;
         }
 
-        Button Pill(string text, Action click)
+        // Windows' own buttons: the accent colour is for the one thing you most likely want.
+        Button Push(string text, Action click, bool main = false)
         {
-            var b = new Button { Content = text, Padding = new Thickness(18, 0, 18, 0), Height = 34, Margin = new Thickness(4, 0, 4, 6), HorizontalAlignment = HorizontalAlignment.Center, FontWeight = FontWeights.SemiBold, Template = pillTemplate, Cursor = Cursors.Hand };
-            b.Background = accent;
-            b.Foreground = onAccent;
+            var b = new Button { Content = text, Padding = new Thickness(14, 0, 14, 0), Height = 32, Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, Template = main ? accentTemplate : plainTemplate, Cursor = Cursors.Hand, FocusVisualStyle = focusRing };
+            b.Background = main ? accent : control;
+            b.Foreground = main ? onAccent : ink;
+            b.BorderBrush = stroke;
             b.Click += (s, e) => click();
             return b;
         }
@@ -806,6 +1002,7 @@ namespace NowPlayingWidget
 
         void RenderPlayer()
         {
+            SyncTabs();
             bigPlayer.Render();
             smallPlayer.Render();
             ShowBackdrop(media.Art);
@@ -815,6 +1012,8 @@ namespace NowPlayingWidget
                 hasBig = media.HasMedia;
                 bigHost.Visibility = hasBig ? Visibility.Visible : Visibility.Collapsed;
                 SyncSpacer();
+                // A song that starts while you search or change settings must not push the page away.
+                if (hasBig && forceCompactTab && IsVisible) ApplyScrollMode();
                 UpdateStickyHeader();
             }
             // The moving bars in the queue stop and start with the music.
@@ -824,7 +1023,14 @@ namespace NowPlayingWidget
                 UpdateBarAnimations();
             }
             // Follow along when the song changes.
-            if ((currentTab == "Queue" || currentTab == "Lyrics") && back.Count == 0 && media.Id.Length > 0 && media.Id != pageSong) { pageSong = media.Id; if (current != null) current(); }
+            if (currentTab == "Source" && sourceShown != SourceText) ShowSource();
+            if ((currentTab == "Queue" || currentTab == "Lyrics") && back.Count == 0 && media.Id != pageSong && (media.Id.Length > 0 || currentTab == "Lyrics" && media.HasMedia))
+            {
+                if (currentTab == "Lyrics") { shownPage = null; Open("Lyrics"); } // the old words must not follow the new song
+                else { pageSong = media.Id; if (current != null) current(); }
+            }
+            if (currentTab == "Settings" && !recording && appsShown != AppsText(media)) ShowSettings();
+            SyncLyrics();
         }
 
         bool wasPlaying;
@@ -835,8 +1041,16 @@ namespace NowPlayingWidget
             if (backdropShown && ReferenceEquals(art, backdropArt)) return;
             backdropShown = true;
             backdropArt = art;
-            Brush wash = art == null ? (Brush)Brushes.Transparent : new ImageBrush(Images.Wash(art, Light, 40, 68)) { Stretch = Stretch.Fill };
-            stickyWash.Background = wash;
+            Brush wash = art == null ? (Brush)Brushes.Transparent : new ImageBrush(Images.Wash(art, Light, 40, 68)) { Stretch = Stretch.Fill, Opacity = Light ? 0.45 : 0.5 };
+            AddWash(backdrop, wash);
+            // The pinned header shows the top of the same picture.
+            var top = wash.Clone();
+            if (top is ImageBrush) ((ImageBrush)top).Viewbox = new Rect(0, 0, 1, Math.Min(1, stickyBackdrop.Height / panelHeight));
+            AddWash(stickyWash, top);
+        }
+
+        static void AddWash(Grid backdrop, Brush wash)
+        {
             var layer = new Border
             {
                 Background = wash,
@@ -868,13 +1082,26 @@ namespace NowPlayingWidget
 
         void UpdateStickyHeader()
         {
-            double offset = scroll.VerticalOffset;
+            double offset = scroll.VerticalOffset, sticky = smallHeight + headerHeight;
+            // Once the header is pinned, the scroll bar starts below it.
+            var bar = scroll.Template.FindName("PART_VerticalScrollBar", scroll) as FrameworkElement;
+            double barTop = IsCompactView ? sticky : 0;
+            if (bar != null && bar.Margin.Top != barTop) bar.Margin = new Thickness(0, barTop, 0, 0);
+            // A short page only scrolls to bring back the big player, which needs no scroll bar.
+            var last = body.Children.Count > 0 ? body.Children[body.Children.Count - 1] as FrameworkElement : null;
+            bool fits = skeletonElement != null || IsCompactView && body.MinHeight > 0 && (last == null || last.TranslatePoint(new Point(0, last.ActualHeight), body).Y + last.Margin.Bottom <= body.MinHeight);
+            if (bar != null) { bar.Opacity = fits ? 0 : 1; bar.IsHitTestVisible = !fits; }
+            if (stickyBackdrop.Height != sticky)
+            {
+                stickyBackdrop.Height = sticky;
+                foreach (Border layer in stickyWash.Children)
+                    if (layer.Background is ImageBrush) ((ImageBrush)layer.Background).Viewbox = new Rect(0, 0, 1, Math.Min(1, sticky / panelHeight));
+            }
             if (!hasBig)
             {
                 headerSlide.Y = smallHeight;
                 smallHost.Opacity = 1;
                 smallHost.IsHitTestVisible = true;
-                stickyBackdrop.Height = smallHeight + headerHeight;
                 stickyBackdrop.Opacity = Math.Max(0, Math.Min(1, offset / 20.0));
                 return;
             }
@@ -890,7 +1117,6 @@ namespace NowPlayingWidget
             bigHost.Opacity = 1 - eased;
             bigHost.IsHitTestVisible = eased <= 0.5;
 
-            stickyBackdrop.Height = smallHeight + headerHeight;
             double bgStart = Math.Max(0, travel - 48);
             stickyBackdrop.Opacity = travel <= bgStart ? (offset >= travel ? 1 : 0) : Math.Max(0, Math.Min(1, (offset - bgStart) / (travel - bgStart)));
         }
@@ -1016,15 +1242,43 @@ namespace NowPlayingWidget
             return e.DesiredSize.Height;
         }
 
+        // Works wherever the focus is, except while typing a search.
+        void Shortcuts(KeyEventArgs e)
+        {
+            if (Keyboard.Modifiers != ModifierKeys.Control) return;
+            int tab = e.Key - Key.D1;
+            if (tabsShown && tab >= 0 && tab < 5) { e.Handled = true; Open(new[] { "Home", "Playlists", "Search", "Queue", "Lyrics" }[tab]); return; }
+            if (tabsShown && e.Key == Key.F) { e.Handled = true; Open("Search"); return; }
+            if (query.IsKeyboardFocused) return;
+            Action run = null;
+            if (e.Key == Key.Right && media.CanNext) run = media.Next;
+            else if (e.Key == Key.Left && media.CanPrevious) run = media.Previous;
+            else if (e.Key == Key.Up) run = () => media.ChangeVolume(5);
+            else if (e.Key == Key.Down) run = () => media.ChangeVolume(-5);
+            if (run != null) { e.Handled = true; run(); }
+        }
+
+        // Shown around whatever the Tab key has reached.
+        static Style FocusRing(Brush color)
+        {
+            var ring = new FrameworkElementFactory(typeof(Border));
+            ring.SetValue(Border.BorderBrushProperty, color);
+            ring.SetValue(Border.BorderThicknessProperty, new Thickness(2));
+            ring.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+            var style = new Style(typeof(Control));
+            style.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate { VisualTree = ring }));
+            return style;
+        }
+
         // ---- Styles --------------------------------------------------------------------------------------
 
         // level: how light the hover tint is (0 darkens, 255 lightens).
-        static ControlTemplate FlatTemplate(int radius, byte i)
+        static ControlTemplate FlatTemplate(int radius, byte i, bool edge = false, bool sinks = false)
         {
             string over = Color.FromArgb(18, i, i, i).ToString(), down = Color.FromArgb(40, i, i, i).ToString();
             return (ControlTemplate)XamlReader.Parse(
 @"<ControlTemplate TargetType='Button' xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
-  <Border CornerRadius='" + radius + @"' Background='{TemplateBinding Background}'>
+  <Border x:Name='all' RenderTransformOrigin='0.5,0.5' CornerRadius='" + radius + "' Background='{TemplateBinding Background}'" + (edge ? " BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='1'" : "") + @">
     <Border x:Name='over' CornerRadius='" + radius + @"' Background='Transparent' Padding='{TemplateBinding Padding}'>
       <ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' VerticalAlignment='Center'/>
     </Border>
@@ -1032,7 +1286,7 @@ namespace NowPlayingWidget
   <ControlTemplate.Triggers>
     <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='over' Property='Background' Value='" + over + @"'/></Trigger>
     <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='over' Property='Background' Value='" + over + @"'/></Trigger>
-    <Trigger Property='IsPressed' Value='True'><Setter TargetName='over' Property='Background' Value='" + down + @"'/></Trigger>
+    <Trigger Property='IsPressed' Value='True'><Setter TargetName='over' Property='Background' Value='" + down + @"'/>" + (sinks ? "<Setter TargetName='all' Property='RenderTransform'><Setter.Value><ScaleTransform ScaleX='0.95' ScaleY='0.95'/></Setter.Value></Setter>" : "") + @"</Trigger>
     <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.35'/></Trigger>
   </ControlTemplate.Triggers>
 </ControlTemplate>");
@@ -1040,6 +1294,12 @@ namespace NowPlayingWidget
 
         const string ScrollStyle =
 @"<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+  <ControlTemplate x:Key='ScrollOver' TargetType='ScrollViewer'>
+    <Grid>
+      <ScrollContentPresenter x:Name='PART_ScrollContentPresenter' CanContentScroll='{TemplateBinding CanContentScroll}'/>
+      <ScrollBar x:Name='PART_VerticalScrollBar' HorizontalAlignment='Right' Maximum='{TemplateBinding ScrollableHeight}' ViewportSize='{TemplateBinding ViewportHeight}' Value='{Binding VerticalOffset, Mode=OneWay, RelativeSource={RelativeSource TemplatedParent}}' Visibility='{TemplateBinding ComputedVerticalScrollBarVisibility}'/>
+    </Grid>
+  </ControlTemplate>
   <Style TargetType='ScrollBar'>
     <Setter Property='Width' Value='8'/>
     <Setter Property='MinWidth' Value='8'/>
@@ -1050,7 +1310,7 @@ namespace NowPlayingWidget
             <Track.Thumb>
               <Thumb>
                 <Thumb.Template>
-                  <ControlTemplate TargetType='Thumb'><Border Background='#70808080' CornerRadius='2' Margin='2,0'/></ControlTemplate>
+                  <ControlTemplate TargetType='Thumb'><Border Background='#58808080' CornerRadius='2' Margin='2,6'/></ControlTemplate>
                 </Thumb.Template>
               </Thumb>
             </Track.Thumb>

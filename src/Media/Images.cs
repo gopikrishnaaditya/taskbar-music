@@ -14,6 +14,9 @@ namespace NowPlayingWidget
         static readonly HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
         static readonly Dictionary<string, Task<BitmapSource>> cache = new Dictionary<string, Task<BitmapSource>>();
 
+        // Windows allows two downloads at a time from one place, which makes a page of covers trickle in.
+        static Images() { System.Net.ServicePointManager.DefaultConnectionLimit = 12; }
+
         public static void Forget() { cache.Clear(); }
 
         // Returns null if the image cannot be loaded.
@@ -22,6 +25,7 @@ namespace NowPlayingWidget
             if (string.IsNullOrEmpty(url) || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return Task.FromResult<BitmapSource>(null);
             // Google's image servers return whatever size the address asks for.
             url = Regex.Replace(url, @"=w\d+-h\d+", "=w" + pixels + "-h" + pixels);
+            url = Regex.Replace(url, @"=s\d+", "=s" + pixels);
             Task<BitmapSource> task;
             if (cache.TryGetValue(url, out task) && !(task.IsCompleted && task.Result == null)) return task;
             if (cache.Count > 400) cache.Clear();
@@ -79,12 +83,12 @@ namespace NowPlayingWidget
                     // Dark covers would turn grey when mixed with white, so brighten them first.
                     double lift = Math.Pow(235 / Math.Max(40, Math.Max(m0, Math.Max(m1, m2))), 0.7);
                     int idx = (y * width + x) * 4;
-                    double c0 = m0 * 0.85 + grey * 0.15;
-                    double c1 = m1 * 0.85 + grey * 0.15;
-                    double c2 = m2 * 0.85 + grey * 0.15;
-                    result[idx] = (byte)(light ? Math.Min(255, c0 * lift) * 0.52 + 255 * 0.48 : c0 * 0.48);
-                    result[idx + 1] = (byte)(light ? Math.Min(255, c1 * lift) * 0.52 + 255 * 0.48 : c1 * 0.48);
-                    result[idx + 2] = (byte)(light ? Math.Min(255, c2 * lift) * 0.52 + 255 * 0.48 : c2 * 0.48);
+                    double c0 = m0 * 0.50 + grey * 0.50;
+                    double c1 = m1 * 0.50 + grey * 0.50;
+                    double c2 = m2 * 0.50 + grey * 0.50;
+                    result[idx] = (byte)(light ? Math.Min(255, c0 * lift) * 0.26 + 255 * 0.74 : c0 * 0.28);
+                    result[idx + 1] = (byte)(light ? Math.Min(255, c1 * lift) * 0.26 + 255 * 0.74 : c1 * 0.28);
+                    result[idx + 2] = (byte)(light ? Math.Min(255, c2 * lift) * 0.26 + 255 * 0.74 : c2 * 0.28);
                 }
             var wash = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, result, width * 4);
             wash.Freeze();
@@ -93,6 +97,24 @@ namespace NowPlayingWidget
 
         static double Ease(double t) { return t * t * (3 - 2 * t); }
         static double Cell(double[,,] sum, int[,] count, int x, int y, int c) { return sum[x, y, c] / Math.Max(1, count[x, y]); }
+
+        // Spotify's app hands Windows a 300x300 picture with the cover inset above a Spotify logo, on a
+        // see-through background. Cut out just the cover; any other picture is left alone.
+        public static BitmapSource WithoutSpotifyFrame(byte[] bytes, int height)
+        {
+            var whole = Decode(bytes, 0);
+            if (whole.PixelWidth != 300 || whole.PixelHeight != 300) return Decode(bytes, height);
+            var pixels = new FormatConvertedBitmap(whole, PixelFormats.Bgra32, null, 0);
+            var side = new byte[4];
+            foreach (int x in new[] { 10, 290 })
+            {
+                pixels.CopyPixels(new System.Windows.Int32Rect(x, 150, 1, 1), side, 4, 0);
+                if (side[3] != 0) return Decode(bytes, height);
+            }
+            var cover = new CroppedBitmap(whole, new System.Windows.Int32Rect(33, 0, 234, 234));
+            cover.Freeze();
+            return cover;
+        }
 
         public static BitmapSource Decode(byte[] bytes, int height)
         {
