@@ -9,7 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // Settings, switching between apps, and what the panel shows without the built-in player.
     partial class MusicPanel

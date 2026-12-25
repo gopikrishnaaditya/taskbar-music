@@ -1,4 +1,4 @@
-# Builds build\NowPlayingWidget.exe with the C# compiler that ships with Windows (.NET Framework 4.8),
+# Builds build\TaskbarMusic.exe with the C# compiler that ships with Windows (.NET Framework 4.8),
 # so no SDK or Visual Studio is needed.
 param([string]$Output = (Join-Path $PSScriptRoot '..\build'))
 $ErrorActionPreference = 'Stop'
@@ -19,9 +19,9 @@ $refs += "/r:$fx\System.Drawing.dll", "/r:$root\lib\Microsoft.Web.WebView2.Core.
 $sources = Get-ChildItem "$root\src" -Recurse -Filter *.cs | ForEach-Object FullName
 
 & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /warnaserror+ `
-    "/out:$Output\NowPlayingWidget.exe" "/win32manifest:$root\src\app.manifest" "/win32icon:$root\assets\app.ico" `
+    "/out:$Output\TaskbarMusic.exe" "/win32manifest:$root\src\app.manifest" "/win32icon:$root\assets\app.ico" `
     "/resource:$root\src\Player\ytmusic.js,ytmusic.js" $refs $sources
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 # Microsoft's WebView2 library, used by the built-in player.
 Copy-Item "$root\lib\*" $Output -Force
-"Built $(Resolve-Path "$Output\NowPlayingWidget.exe")"
+"Built $(Resolve-Path "$Output\TaskbarMusic.exe")"

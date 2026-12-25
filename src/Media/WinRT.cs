@@ -1,7 +1,7 @@
 using System;
 using System.Threading.Tasks;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // The in-box compiler cannot await Windows async operations directly, so adapt them to Tasks.
     static class WinRT

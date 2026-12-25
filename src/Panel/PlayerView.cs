@@ -7,7 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // Colours for text and controls drawn over the blurred cover.
     class PanelColors

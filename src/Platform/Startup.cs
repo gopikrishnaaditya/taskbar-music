@@ -4,15 +4,30 @@ using System.Runtime.InteropServices;
 using System.Windows.Input;
 using Microsoft.Win32;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // The same per-user startup list that Task Manager and Settings show.
     static class Startup
     {
-        const string Key = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", Name = "NowPlayingWidget";
+        const string Key = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", Name = "TaskbarMusic", OldName = "NowPlayingWidget";
         static string Command { get { return "\"" + System.Reflection.Assembly.GetExecutingAssembly().Location + "\""; } }
 
         public static bool Registered { get { return Registry.GetValue(Key, Name, null) is string; } }
+
+        // Carries the entry over from when the app was called Now Playing Widget, unless you had switched it off in Task Manager.
+        public static void Rename()
+        {
+            if (!(Registry.GetValue(Key, OldName, null) is string)) return;
+            var state = Registry.GetValue(Key.Replace(@"\Run", @"\Explorer\StartupApproved\Run"), OldName, null) as byte[];
+            if (state == null || state.Length == 0 || state[0] % 2 == 0) Enabled = true;
+            Remove(OldName);
+        }
+
+        static void Remove(string name)
+        {
+            using (var run = Registry.CurrentUser.OpenSubKey(Key.Substring(Key.IndexOf('\\') + 1), true))
+                if (run != null) run.DeleteValue(name, false);
+        }
 
         public static bool Enabled
         {
@@ -20,8 +35,7 @@ namespace NowPlayingWidget
             set
             {
                 if (value) { Registry.SetValue(Key, Name, Command); return; }
-                using (var run = Registry.CurrentUser.OpenSubKey(Key.Substring(Key.IndexOf('\\') + 1), true))
-                    if (run != null) run.DeleteValue(Name, false);
+                Remove(Name);
             }
         }
     }
@@ -37,8 +51,11 @@ namespace NowPlayingWidget
             try
             {
                 Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\nowplaying-widget", false); // from the old browser extension
+                Startup.Rename();
                 if (Startup.Registered && !Startup.Enabled) Startup.Enabled = true; // the folder moved
-                Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Now Playing Widget.lnk"));
+                string menu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+                File.Delete(Path.Combine(menu, "Now Playing Widget.lnk"));
+                Shortcut(Path.Combine(menu, "Taskbar Music.lnk"));
             }
             catch (Exception ex) { Log.Write(ex); }
         }

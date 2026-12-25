@@ -4,12 +4,12 @@ using System.Windows;
 using System.Windows.Threading;
 
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-[assembly: System.Reflection.AssemblyTitle("Now Playing Widget")]
-[assembly: System.Reflection.AssemblyProduct("Now Playing Widget")]
-[assembly: System.Reflection.AssemblyVersion("1.11.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.11.0")]
+[assembly: System.Reflection.AssemblyTitle("Taskbar Music")]
+[assembly: System.Reflection.AssemblyProduct("Taskbar Music")]
+[assembly: System.Reflection.AssemblyVersion("1.12.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.12.0")]
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     static class Program
     {
@@ -17,7 +17,8 @@ namespace NowPlayingWidget
         static void Main()
         {
             bool first;
-            // Opening the app again (Start menu) asks the running copy to show its panel.
+            // Opening the app again (Start menu) asks the running copy to show its panel. The names are from before
+            // the app was called Taskbar Music, so that an old copy and this one never run together.
             using (var open = new EventWaitHandle(false, EventResetMode.AutoReset, "NowPlayingTaskbarWidget.Open" + AppData.Profile))
             using (new Mutex(true, "NowPlayingTaskbarWidget" + AppData.Profile, out first))
             {
@@ -27,6 +28,7 @@ namespace NowPlayingWidget
                     open.Set();
                     return;
                 }
+                AppData.MoveFromOldName();
                 AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write(e.ExceptionObject as Exception);
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.DispatcherUnhandledException += (s, e) => { Log.Write(e.Exception); e.Handled = true; };

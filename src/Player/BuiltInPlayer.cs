@@ -10,7 +10,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // YouTube Music inside the widget itself, so no browser or extension is needed. It uses WebView2,
     // the browser engine that is part of Windows 11, with its own sign-in kept in our data folder.
@@ -100,7 +100,7 @@ namespace NowPlayingWidget
         async Task Create()
         {
             Log.Info("Starting the built-in player");
-            window = new Window { Title = "YouTube Music - Now Playing Widget", Width = 1100, Height = 760, MinWidth = 420, MinHeight = 400, Background = Brushes.Black, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+            window = new Window { Title = "YouTube Music - Taskbar Music", Width = 1100, Height = 760, MinWidth = 420, MinHeight = 400, Background = Brushes.Black, WindowStartupLocation = WindowStartupLocation.CenterScreen };
             window.Closing += (s, e) => { if (!stopped) { e.Cancel = true; HideWindow(); } };
             window.SizeChanged += (s, e) => Fit();
             window.StateChanged += (s, e) => Fit();

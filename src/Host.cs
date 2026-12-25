@@ -5,7 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // Owns the media data and makes sure a widget exists, including after Explorer restarts.
     class Host
@@ -44,7 +44,7 @@ namespace NowPlayingWidget
         // windows blank. Windows tells a window when the display changes state.
         void WatchScreen()
         {
-            var listener = new HwndSource(new HwndSourceParameters("NowPlayingWidget power") { Width = 0, Height = 0, WindowStyle = 0 });
+            var listener = new HwndSource(new HwndSourceParameters("TaskbarMusic power") { Width = 0, Height = 0, WindowStyle = 0 });
             var displayState = new Guid("6FE69556-704A-47A0-8F24-C28D936FDA47"); // GUID_CONSOLE_DISPLAY_STATE
             if (Native.RegisterPowerSettingNotification(listener.Handle, ref displayState, 0) == IntPtr.Zero)
             {

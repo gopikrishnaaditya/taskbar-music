@@ -4,7 +4,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // Writes lyrics in English letters the way people type them: "mujhko itna bataye koi". Nothing leaves the PC.
     // Indian scripts, Korean and Cyrillic follow the rules below; Windows itself knows Chinese and Greek.

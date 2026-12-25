@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Windows.Input;
 using System.Windows.Interop;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // The keyboard shortcut that opens the panel from anywhere, written like "Win+`".
     class Hotkey
@@ -22,7 +22,7 @@ namespace NowPlayingWidget
         public Hotkey(Action pressed)
         {
             current = this;
-            window = new HwndSource(new HwndSourceParameters("NowPlayingWidget shortcut") { Width = 0, Height = 0, WindowStyle = 0 });
+            window = new HwndSource(new HwndSourceParameters("TaskbarMusic shortcut") { Width = 0, Height = 0, WindowStyle = 0 });
             window.AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) =>
             {
                 if (msg == WM_HOTKEY && w.ToInt64() == Id) { handled = true; pressed(); }

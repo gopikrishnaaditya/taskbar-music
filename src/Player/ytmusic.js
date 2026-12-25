@@ -422,7 +422,7 @@
 
   chrome.webview.addEventListener('message', async ({ data: m }) => {
     if (m.type === 'command') {
-      try { commands[m.name]?.(m.value); } catch (e) { console.warn('Now Playing Widget:', e); }
+      try { commands[m.name]?.(m.value); } catch (e) { console.warn('Taskbar Music:', e); }
       setTimeout(() => report(true), 300);
       return;
     }

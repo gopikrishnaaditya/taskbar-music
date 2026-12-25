@@ -6,7 +6,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Windows.Media.Control;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // One app on this PC that tells Windows what it is playing (Spotify, Apple Music and so on).
     class NativePlayer

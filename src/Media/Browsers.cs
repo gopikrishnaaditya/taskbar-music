@@ -5,7 +5,7 @@ using System.IO;
 using System.Linq;
 using Microsoft.Win32;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // Key is the program's file name without .exe ("chrome", "ardia"), which stays the same across updates.
     class Browser

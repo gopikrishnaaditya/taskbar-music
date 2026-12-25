@@ -15,7 +15,7 @@ using System.Windows.Shell;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     partial class MusicPanel : Window
     {
@@ -96,7 +96,7 @@ namespace NowPlayingWidget
             accent = accentBrush;
             onAccent = light ? Brushes.White : Brushes.Black;
 
-            Title = "Now Playing panel";
+            Title = "Taskbar Music panel";
             Background = Brushes.Transparent;
             WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(0), GlassFrameThickness = new Thickness(-1), UseAeroCaptionButtons = false });
             ResizeMode = ResizeMode.NoResize;

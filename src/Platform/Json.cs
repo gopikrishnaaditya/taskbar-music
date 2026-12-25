@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Web.Script.Serialization;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // Small helpers for reading the built-in player's JSON messages.
     static class Json

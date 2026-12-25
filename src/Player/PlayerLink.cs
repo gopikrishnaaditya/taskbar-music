@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // What the rest of the widget sees of the built-in player: what it plays, buttons to press, and
     // questions to ask YouTube Music. The player itself exists only while you have chosen it.

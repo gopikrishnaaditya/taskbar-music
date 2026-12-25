@@ -8,7 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // Lyrics. With line timings they follow the song, and clicking a line jumps to it.
     partial class MusicPanel

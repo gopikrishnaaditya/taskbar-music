@@ -6,7 +6,7 @@ using System.Windows.Media.Imaging;
 using Windows.Media.Control;
 using Windows.Media;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // What is playing. The built-in player, and browsers and apps on this PC (through Windows),
     // are listened to side by side. The last one started wins, unless you pick another.

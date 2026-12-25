@@ -11,7 +11,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     class TaskbarWidget : Window
     {
@@ -170,7 +170,7 @@ namespace NowPlayingWidget
             this.tray = tray;
             var screen = Native.ScreenOf(tray).Name ?? "";
             SettingsFile = AppData.File(tray == Native.FindWindow("Shell_TrayWnd", null) ? "position.txt" : "position-" + screen.Replace("\\", "").Replace(".", "") + ".txt");
-            Title = "Now Playing";
+            Title = "Taskbar Music";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -623,7 +623,7 @@ namespace NowPlayingWidget
         void ApplyTheme()
         {
             object v = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 1);
-            string forced = AppData.Profile.Length > 0 ? Environment.GetEnvironmentVariable("NOWPLAYING_LIGHT") : null; // to look at both themes
+            string forced = AppData.Profile.Length > 0 ? Environment.GetEnvironmentVariable("TASKBARMUSIC_LIGHT") : null; // to look at both themes
             if (!string.IsNullOrEmpty(forced)) v = forced == "1" ? 1 : 0;
             bool now = !(v is int) || (int)v != 0;
             if (light == now) return;

@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // What you chose, kept in settings.json.
     static class Settings

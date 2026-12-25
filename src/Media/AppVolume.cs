@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // One app's own volume, the same one Windows' volume mixer shows. Call it off the UI thread.
     static class AppVolume

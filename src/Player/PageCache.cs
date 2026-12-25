@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // Pages of YouTube Music seen before, so they are there at once while a fresh copy loads.
     // Home and Playlists are also kept on disk, for the first time you open the panel after a restart.

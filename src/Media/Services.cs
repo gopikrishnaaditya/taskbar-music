@@ -1,7 +1,7 @@
 using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace NowPlayingWidget
+namespace TaskbarMusic
 {
     // Recognises music apps by the names Windows gives them.
     static class Services
