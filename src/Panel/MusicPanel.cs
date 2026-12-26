@@ -502,12 +502,23 @@ namespace TaskbarMusic
             }
             // Refreshing a page that is already on screen should not flash.
             bool empty = kept == null && (shownPage != name || shownAccount != link.Player.Account || name == "browse" || name == "search");
+            // With nothing saved, the first page of Home is drawn as soon as it arrives.
+            var player = link.Player;
+            HashSet<string> early = null; // the shelves drawn that way
+            Action<Dictionary<string, object>> onPart = null;
+            if (name == "home" && kept == null) onPart = part =>
+            {
+                if (id != loadId || link.Player != player || Json.Text(part, "account") != player.Account) return;
+                ShowData(part, name);
+                loadedAt = DateTime.MinValue; // if the rest fails, the next open tries again
+                early = new HashSet<string>(Json.List(part, "sections").Select(s => Json.Write(s)));
+            };
             try
             {
-                var asked = link.Request(name, args);
+                var asked = link.Request(name, args, onPart);
                 // An answer that is nearly there needs no placeholder.
                 if (empty && link.Player.Ready) await Task.WhenAny(asked, Task.Delay(90));
-                if (empty && id == loadId && !asked.IsCompleted) Skeleton(name);
+                if (empty && id == loadId && !asked.IsCompleted && early == null) Skeleton(name);
                 var data = await asked;
                 var lists = Json.Object(data, "playlists"); // Home brings them along
                 data.Remove("playlists");
@@ -520,15 +531,17 @@ namespace TaskbarMusic
                 bool changed = PageCache.Put(name == "lyrics" ? PageCache.Key(name, args, Json.Text(data, "id")) : key, data, link.Player);
                 if (id != loadId) return;
                 loadedAt = DateTime.Now;
+                if (early != null && shownPage != name) return; // a message has replaced it, and its button brings Home back
                 // Never swap what you are pointing at or have scrolled to; the new version is there next time.
-                bool inUse = kept != null && (body.IsMouseOver || body.IsKeyboardFocusWithin || scroll.VerticalOffset > (EffectiveCompact && hasBig ? Travel : 0) + 4);
-                if (kept == null || changed && !inUse) ShowData(data, name);
+                bool inUse = (kept != null || early != null) && (body.IsMouseOver || body.IsKeyboardFocusWithin || scroll.VerticalOffset > (EffectiveCompact && hasBig ? Travel : 0) + 4);
+                if (early != null && inUse && Json.Text(data, "account") == shownAccount) AddSections(Json.List(data, "sections").Where(s => !early.Contains(Json.Write(s))), name);
+                else if (kept == null || changed && !inUse) ShowData(data, name);
                 if (name == "home") Warm();
             }
             catch (Exception ex)
             {
-                if (id == loadId && kept == null) Failed(ex, "Try again");
-                else if (kept != null) Log.Info("Still showing the last " + name + ": " + ex.Message);
+                if (id == loadId && kept == null && early == null) Failed(ex, "Try again");
+                else if (kept != null || early != null) Log.Info("Still showing the last " + name + ": " + ex.Message);
             }
         }
 
@@ -630,8 +643,14 @@ namespace TaskbarMusic
 
             if (link.Notice.Length > 0) body.Children.Add(Card(new TextBlock { Text = link.Notice, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 12, 14, 12) }));
 
+            bool any = AddSections(Json.List(data, "sections"), name);
+            if (!any) body.Children.Add(new TextBlock { Text = name == "queue" ? "The queue is empty. Play something first." : name == "home" ? "YouTube Music sent nothing this widget understands. It may have changed; playback should still work." : "Nothing to show here.", Foreground = soft, TextAlignment = TextAlignment.Center, Margin = new Thickness(24, 60, 24, 0) });
+        }
+
+        bool AddSections(IEnumerable<Dictionary<string, object>> sections, string name)
+        {
             bool any = false;
-            foreach (var section in Json.List(data, "sections"))
+            foreach (var section in sections)
             {
                 var items = Json.List(section, "items").ToList();
                 if (items.Count == 0) continue;
@@ -643,7 +662,7 @@ namespace TaskbarMusic
                 if (heading.Length > 0) body.Children.Add(Heading(heading));
                 foreach (var item in name == "home" ? items.Take(5) : items) body.Children.Add(Row(item));
             }
-            if (!any) body.Children.Add(new TextBlock { Text = name == "queue" ? "The queue is empty. Play something first." : name == "home" ? "YouTube Music sent nothing this widget understands. It may have changed; playback should still work." : "Nothing to show here.", Foreground = soft, TextAlignment = TextAlignment.Center, Margin = new Thickness(24, 60, 24, 0) });
+            return any;
         }
 
         int playId;

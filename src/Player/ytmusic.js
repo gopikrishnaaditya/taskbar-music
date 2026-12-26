@@ -221,13 +221,25 @@
   }
 
   const requests = {
-    home: async () => {
+    home: async (_args, emit) => {
       const started = Date.now();
       // Home arrives in pages; the personal shelves are often past the first one.
       const own = window.ytcfg?.get('LOGGED_IN') ? fetchYt('/browse', { browseId: 'FEmusic_liked_playlists' }).catch(() => null) : null;
       const first = await fetchYt('/browse', { browseId: 'FEmusic_home' });
       const all = page('Home', first).sections;
       let next = find(first, 'nextContinuationData')[0]?.continuation;
+      // Your picks first: mixes made for you, then quick picks, then your playlists.
+      const kinds = [
+        ['mixes', /mixed for you|made for you|supermix|your mix|daily mix/i],
+        ['quickpicks', /quick picks/i],
+        ['playlists', /^your playlists$/i],
+      ];
+      const sort = (list) => {
+        for (const s of list) s.kind = kinds.find(([, test]) => test.test(s.title))?.[0] ?? '';
+        const rank = (s) => { const i = kinds.findIndex(([k]) => k === s.kind); return i < 0 ? kinds.length : i; };
+        return list.map((s, i) => [s, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([s]) => s);
+      };
+      if (all.length && (next || own)) emit({ title: 'Home', sections: sort(all.slice()) });
       for (let n = 0; next && n < 6 && Date.now() - started < 6000; n++) { // the widget waits 12 seconds
         const more = await fetchYt('/browse', { continuation: next }, 9500 - (Date.now() - started)).catch(() => null); // Home still works without the rest
         if (!more) break;
@@ -239,15 +251,7 @@
       const lists = await own; // Home still works without them
       const mine = lists ? page('', lists).sections.flatMap((s) => s.items) : [];
       if (mine.length) all.push({ title: 'Your playlists', items: mine });
-      // Your picks first: mixes made for you, then quick picks, then your playlists.
-      const kinds = [
-        ['mixes', /mixed for you|made for you|supermix|your mix|daily mix/i],
-        ['quickpicks', /quick picks/i],
-        ['playlists', /^your playlists$/i],
-      ];
-      for (const s of all) s.kind = kinds.find(([, test]) => test.test(s.title))?.[0] ?? '';
-      const rank = (s) => { const i = kinds.findIndex(([k]) => k === s.kind); return i < 0 ? kinds.length : i; };
-      return { title: 'Home', playlists: lists ? page('Playlists', lists) : undefined, sections: all.map((s, i) => [s, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([s]) => s) };
+      return { title: 'Home', playlists: lists ? page('Playlists', lists) : undefined, sections: sort(all) };
     },
     playlists: async () => {
       if (!window.ytcfg?.get('LOGGED_IN')) throw new Error('Sign in to YouTube Music to see your playlists.');
@@ -428,8 +432,9 @@
     }
     if (m.type === 'request') {
       try {
-        const ask = () => requests[m.name](m.args ?? {});
+        const ask = () => requests[m.name](m.args ?? {}, emit);
         let whose = account(); // whose pages these are
+        const emit = (part) => whose === account() && send({ type: 'partial', id: m.id, data: { ...part, account: whose ?? '' } });
         let data = await ask();
         if (m.name !== 'play' && whose !== account()) { whose = account(); data = await ask(); } // you switched meanwhile
         send({ type: 'result', id: m.id, data: { ...data, account: whose ?? '' } });
