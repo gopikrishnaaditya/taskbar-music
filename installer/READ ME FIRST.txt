@@ -1,0 +1,17 @@
+Taskbar Music - for Windows 11 (64-bit)
+
+This is the copy without an installer. TaskbarMusic-Setup does all of this for you.
+
+1. Move this whole folder somewhere it can stay, for example Documents. Keep the files together.
+2. Open TaskbarMusic.exe. The widget appears on the taskbar.
+3. Click it, or press Win + ` (the key left of 1), to open the panel.
+
+Windows may say it does not know the publisher, because the program is not signed.
+Choose "More info", then "Run anyway", if you trust where you got it.
+
+To update: right-click the widget, choose "Close widget", then replace the files. Your settings are kept.
+To remove: turn off "Start with Windows" in the same menu, close the widget, then delete this folder, "Taskbar Music" in the Start menu, and
+%LOCALAPPDATA%\TaskbarMusic (your settings and YouTube Music sign-in).
+
+Used it as Now Playing Widget before? Close that first, then open this one. Your settings and
+sign-in move over by themselves. You can then delete the old folder.
