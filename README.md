@@ -91,6 +91,8 @@ There is no account with us, no tracking and no server of ours. The widget talks
 would, and loads cover images. You sign in on Google's own page; the sign-in, your settings and your last Home and
 Playlists pages stay in `%LOCALAPPDATA%\TaskbarMusic` on your PC. Delete that folder to remove them.
 
+The last 30 playlists and albums you opened are saved in that folder too, and are deleted when the account changes or the player is turned off.
+
 ## Licence
 
 [MIT](LICENSE). The files in `lib/` are Microsoft's, under [their own licence](lib/WebView2-LICENSE.txt).
