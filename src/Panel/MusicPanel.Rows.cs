@@ -11,12 +11,12 @@ using System.Windows.Media;
 namespace TaskbarMusic
 {
     // Virtualized list of song or playlist rows inside the shared page ScrollViewer.
-    // Only rows near the viewport are built as WPF Buttons; the rest occupy exact measured height.
+    // Only rows near the viewport (plus first and last for Tab navigation) are built as WPF Buttons.
     partial class MusicPanel
     {
         static readonly Regex SearchLength = new Regex(@"\s*\u2022\s*((\d+:)?\d?\d:\d\d)$", RegexOptions.Compiled);
 
-        double cachedRowH1, cachedRowH2;
+        double cachedRowHeight;
         string cachedRowMetricKey;
 
         static void SplitSubtitle(Dictionary<string, object> item, out string sub, out string length)
@@ -41,7 +41,7 @@ namespace TaskbarMusic
             }
         }
 
-        void GetRowHeights(double width, out double h1, out double h2)
+        double GetRowHeight(double width)
         {
             double dpiX = 1.0, dpiY = 1.0;
             var source = PresentationSource.FromVisual(this);
@@ -51,31 +51,19 @@ namespace TaskbarMusic
                 dpiY = source.CompositionTarget.TransformToDevice.M22;
             }
             string key = (FontFamily != null ? FontFamily.Source : "") + "|" + FontSize + "|" + dpiX + "|" + dpiY + "|" + UseLayoutRounding;
-            if (key == cachedRowMetricKey && cachedRowH1 > 0 && cachedRowH2 > 0)
-            {
-                h1 = cachedRowH1;
-                h2 = cachedRowH2;
-                return;
-            }
-            h1 = MeasureSampleRow(width, false);
-            h2 = MeasureSampleRow(width, true);
-            cachedRowH1 = h1;
-            cachedRowH2 = h2;
-            cachedRowMetricKey = key;
-        }
-
-        double MeasureSampleRow(double width, bool hasSub)
-        {
+            if (key == cachedRowMetricKey && cachedRowHeight > 0) return cachedRowHeight;
             var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 8, 0) };
             words.Children.Add(new TextBlock { Text = "Ag", FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis });
-            if (hasSub) words.Children.Add(new TextBlock { Text = "Ag", FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) });
+            words.Children.Add(new TextBlock { Text = "Ag", FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) });
             var picture = new Border { Width = 46, Height = 46 };
             var end = new TextBlock { Text = "0:00", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
             var b = new Button { Content = Columns(new UIElement[] { picture, words, end }, 1), Padding = new Thickness(6), FontFamily = FontFamily, FontSize = FontSize, UseLayoutRounding = UseLayoutRounding };
             flat(b);
             TextOptions.SetTextFormattingMode(b, TextOptions.GetTextFormattingMode(this));
             b.Measure(new Size(Math.Max(100, width), double.PositiveInfinity));
-            return b.DesiredSize.Height;
+            cachedRowHeight = b.DesiredSize.Height;
+            cachedRowMetricKey = key;
+            return cachedRowHeight;
         }
 
         sealed class RowListPanel : Panel
@@ -94,10 +82,7 @@ namespace TaskbarMusic
             readonly List<Dictionary<string, object>> items;
             readonly Dictionary<int, Entry> realized = new Dictionary<int, Entry>();
 
-            bool[] hasSub;
-            double[] offsets;
-            double[] customHeights;
-            double rowH1, rowH2, uniformHeight, totalHeight;
+            double rowHeight, totalHeight;
             double lastWidth = -1;
             int realizedFirst = -1, realizedLast = -1;
             int pinningIndex = -1;
@@ -111,12 +96,6 @@ namespace TaskbarMusic
                 this.items = items;
                 scroll.ScrollChanged += OnScrollChanged;
                 scroll.SizeChanged += OnViewportChanged;
-                Unloaded += OnUnloaded;
-            }
-
-            void OnUnloaded(object sender, RoutedEventArgs e)
-            {
-                Release();
             }
 
             public void Release()
@@ -125,11 +104,11 @@ namespace TaskbarMusic
                 released = true;
                 scroll.ScrollChanged -= OnScrollChanged;
                 scroll.SizeChanged -= OnViewportChanged;
-                Unloaded -= OnUnloaded;
                 foreach (var kv in realized) StopAndRemoveBars(kv.Value);
                 realized.Clear();
                 InternalChildren.Clear();
                 itemPeers = null;
+                ResetPeerChildren();
             }
 
             void StopAndRemoveBars(Entry entry)
@@ -144,77 +123,26 @@ namespace TaskbarMusic
                 entry.Bars = null;
             }
 
-            void EnsureMetrics(double width)
+            void ResetPeerChildren()
             {
-                double h1, h2;
-                owner.GetRowHeights(width, out h1, out h2);
-                if (Math.Abs(h1 - rowH1) < 0.01 && Math.Abs(h2 - rowH2) < 0.01 && totalHeight >= 0 && (offsets != null || uniformHeight > 0)) return;
-                rowH1 = h1;
-                rowH2 = h2;
-                RebuildOffsets();
+                var peer = UIElementAutomationPeer.FromElement(this) as RowListPeer;
+                if (peer != null) peer.ResetChildrenCache();
             }
 
-            void EnsureHasSub()
+            void EnsureHeight(double width)
             {
-                if (hasSub != null) return;
-                hasSub = new bool[items.Count];
-                for (int i = 0; i < items.Count; i++)
-                {
-                    string sub, len;
-                    SplitSubtitle(items[i], out sub, out len);
-                    hasSub[i] = sub.Length > 0;
-                }
-            }
-
-            void RebuildOffsets()
-            {
-                int count = items.Count;
-                if (customHeights == null && Math.Abs(rowH1 - rowH2) < 0.01)
-                {
-                    offsets = null;
-                    uniformHeight = Math.Max(rowH1, rowH2);
-                    totalHeight = count * uniformHeight;
-                    return;
-                }
-                EnsureHasSub();
-                if (offsets == null) offsets = new double[count + 1];
-                double y = 0;
-                for (int i = 0; i < count; i++)
-                {
-                    offsets[i] = y;
-                    y += HeightOf(i);
-                }
-                offsets[count] = y;
-                totalHeight = y;
-            }
-
-            double HeightOf(int index)
-            {
-                if (customHeights != null && customHeights[index] > 0) return customHeights[index];
-                if (offsets == null) return uniformHeight;
-                return hasSub[index] ? rowH2 : rowH1;
-            }
-
-            double OffsetOf(int index)
-            {
-                if (offsets != null) return offsets[index];
-                return index * uniformHeight;
+                double h = owner.GetRowHeight(width);
+                if (h == rowHeight && rowHeight > 0) return;
+                rowHeight = h;
+                totalHeight = items.Count * rowHeight;
             }
 
             int IndexAtY(double y)
             {
                 int count = items.Count;
-                if (count == 0 || y <= 0) return 0;
-                if (offsets == null)
-                {
-                    int i = (int)(y / uniformHeight);
-                    return i >= count ? count - 1 : i;
-                }
-                int pos = Array.BinarySearch(offsets, y);
-                if (pos >= 0) return pos >= count ? count - 1 : pos;
-                int idx = ~pos - 1;
-                if (idx < 0) return 0;
-                return idx >= count ? count - 1 : idx;
+                if (count == 0 || y <= 0 || rowHeight <= 0) return 0;
+                int i = (int)(y / rowHeight);
+                return i >= count ? count - 1 : i;
             }
 
             double GetWidth()
@@ -222,6 +150,16 @@ namespace TaskbarMusic
                 if (lastWidth > 0) return lastWidth;
                 if (ActualWidth > 0) return ActualWidth;
                 return Math.Max(100, PanelWidth - 2 * (Edge - 6));
+            }
+
+            double ElementHeightWithMargin(FrameworkElement fe)
+            {
+                double h = fe.DesiredSize.Height;
+                if (h > 0) return h; // DesiredSize already includes Margin.
+                if (fe == owner.stickySpacer) h = owner.stickySpacer.Height;
+                else if (fe == owner.bigHost && owner.hasBig) h = owner.bigHeight;
+                else h = fe.ActualHeight;
+                return h > 0 ? h + fe.Margin.Top + fe.Margin.Bottom : 0;
             }
 
             double GetPanelTop()
@@ -243,13 +181,7 @@ namespace TaskbarMusic
                         if (c == owner.body) break;
                         if (c.Visibility == Visibility.Collapsed) continue;
                         var fe = c as FrameworkElement;
-                        if (fe != null)
-                        {
-                            double h = fe.DesiredSize.Height > 0 ? fe.DesiredSize.Height : fe.ActualHeight;
-                            if (fe == owner.stickySpacer && h == 0) h = owner.stickySpacer.Height;
-                            if (fe == owner.bigHost && h == 0 && owner.hasBig) h = owner.bigHeight;
-                            y += h + fe.Margin.Top + fe.Margin.Bottom;
-                        }
+                        if (fe != null) y += ElementHeightWithMargin(fe);
                     }
                 }
                 y += owner.body.Margin.Top;
@@ -259,11 +191,7 @@ namespace TaskbarMusic
                     if (c == this) break;
                     if (c.Visibility == Visibility.Collapsed) continue;
                     var fe = c as FrameworkElement;
-                    if (fe != null)
-                    {
-                        double h = fe.DesiredSize.Height > 0 ? fe.DesiredSize.Height : fe.ActualHeight;
-                        y += h + fe.Margin.Top + fe.Margin.Bottom;
-                    }
+                    if (fe != null) y += ElementHeightWithMargin(fe);
                 }
                 return y;
             }
@@ -273,7 +201,7 @@ namespace TaskbarMusic
                 int count = items.Count;
                 if (count == 0) { first = 0; last = -1; return; }
                 double viewport = scroll.ViewportHeight > 0 ? scroll.ViewportHeight : owner.panelHeight;
-                double pad = OverscanRows * Math.Max(rowH1, rowH2);
+                double pad = OverscanRows * rowHeight;
                 double rawTop = scroll.VerticalOffset - panelTop - pad;
                 double rawBottom = scroll.VerticalOffset + viewport - panelTop + pad;
                 if (rawBottom < 0 || rawTop >= totalHeight)
@@ -303,14 +231,14 @@ namespace TaskbarMusic
             {
                 if (released || items.Count == 0) return;
                 double width = GetWidth();
-                EnsureMetrics(width);
+                EnsureHeight(width);
                 int first, last;
                 ComputeRange(GetPanelTop(), out first, out last);
                 if (first == realizedFirst && last == realizedLast) return;
                 UpdateRange(first, last, width, false);
             }
 
-            Entry EnsureRealized(int index, double width)
+            Entry EnsureRealized(int index)
             {
                 Entry entry;
                 if (realized.TryGetValue(index, out entry)) return entry;
@@ -324,23 +252,28 @@ namespace TaskbarMusic
                 }
                 int idx = index;
                 button.PreviewKeyDown += (s, e) => OnRowPreviewKeyDown(idx, button, e);
+                // Keep InternalChildren sorted by item index so Tab order matches visual order.
+                int insertAt = 0;
+                foreach (var key in realized.Keys) if (key < index) insertAt++;
                 entry = new Entry { Element = button, Bars = bars };
                 realized[index] = entry;
-                InternalChildren.Add(button);
+                InternalChildren.Insert(insertAt, button);
                 return entry;
             }
 
-            bool UpdateRange(int first, int last, double width, bool measureNow)
+            void UpdateRange(int first, int last, double width, bool measureNow)
             {
                 bool changed = false;
-                // Remove rows that are outside the new range, except a row that currently holds focus.
+                int lastItem = items.Count - 1;
+                // Keep first and last rows built so Tab/Shift+Tab never skip an off-screen section,
+                // and keep any focused row pinned while it has keyboard focus.
                 List<int> remove = null;
                 foreach (var kv in realized)
                 {
                     int idx = kv.Key;
                     if (idx < first || idx > last)
                     {
-                        if (idx == pinningIndex || kv.Value.Element.IsKeyboardFocusWithin) continue;
+                        if (idx == 0 || idx == lastItem || idx == pinningIndex || kv.Value.Element.IsKeyboardFocusWithin) continue;
                         if (remove == null) remove = new List<int>();
                         remove.Add(idx);
                     }
@@ -358,43 +291,35 @@ namespace TaskbarMusic
                     changed = true;
                 }
 
-                // Realize rows in the new range.
                 for (int i = first; i <= last; i++)
                 {
                     bool existed = realized.ContainsKey(i);
-                    var entry = EnsureRealized(i, width);
+                    var entry = EnsureRealized(i);
                     if (!existed) changed = true;
-                    if (measureNow) MeasureEntry(i, entry, width);
+                    if (measureNow) MeasureEntry(entry, width);
+                }
+
+                if (lastItem >= 0)
+                {
+                    if (!realized.ContainsKey(0)) { EnsureRealized(0); changed = true; }
+                    if (!realized.ContainsKey(lastItem)) { EnsureRealized(lastItem); changed = true; }
+                    if (measureNow)
+                    {
+                        MeasureEntry(realized[0], width);
+                        if (lastItem > 0) MeasureEntry(realized[lastItem], width);
+                    }
                 }
 
                 realizedFirst = first;
                 realizedLast = last;
-                return changed;
+                if (changed) ResetPeerChildren();
             }
 
-            void MeasureEntry(int index, Entry entry, double width)
+            static void MeasureEntry(Entry entry, double width)
             {
-                if (!entry.Element.IsMeasureValid || Math.Abs(entry.Width - width) > 0.1)
-                {
-                    entry.Element.Measure(new Size(width, double.PositiveInfinity));
-                    entry.Width = width;
-                }
-                double desired = entry.Element.DesiredSize.Height;
-                double slot = HeightOf(index);
-                if (desired > slot + 0.5)
-                {
-                    if (customHeights == null) customHeights = new double[items.Count];
-                    double delta = desired - slot;
-                    customHeights[index] = desired;
-                    RebuildOffsets();
-                    double rowTop = GetPanelTop() + OffsetOf(index);
-                    if (rowTop < scroll.VerticalOffset)
-                    {
-                        owner.programmaticScroll = true;
-                        try { scroll.ScrollToVerticalOffset(scroll.VerticalOffset + delta); }
-                        finally { owner.programmaticScroll = false; }
-                    }
-                }
+                if (entry.Element.IsMeasureValid && Math.Abs(entry.Width - width) <= 0.1) return;
+                entry.Element.Measure(new Size(width, double.PositiveInfinity));
+                entry.Width = width;
             }
 
             protected override Size MeasureOverride(Size availableSize)
@@ -405,14 +330,13 @@ namespace TaskbarMusic
                 inMeasure = true;
                 try
                 {
-                    EnsureMetrics(width);
+                    EnsureHeight(width);
                     int first, last;
                     ComputeRange(GetPanelTop(), out first, out last);
                     UpdateRange(first, last, width, true);
-                    // Ensure any pinned focused row outside [first, last] is also measured.
                     foreach (var kv in realized)
                     {
-                        if (kv.Key < first || kv.Key > last) MeasureEntry(kv.Key, kv.Value, width);
+                        if (kv.Key < first || kv.Key > last) MeasureEntry(kv.Value, width);
                     }
                     return new Size(width, totalHeight);
                 }
@@ -424,35 +348,52 @@ namespace TaskbarMusic
                 if (released || items.Count == 0) return new Size(finalSize.Width, 0);
                 foreach (var kv in realized)
                 {
-                    int idx = kv.Key;
-                    kv.Value.Element.Arrange(new Rect(0, OffsetOf(idx), finalSize.Width, HeightOf(idx)));
+                    kv.Value.Element.Arrange(new Rect(0, kv.Key * rowHeight, finalSize.Width, rowHeight));
                 }
                 return new Size(finalSize.Width, totalHeight);
             }
 
-            // Keep Tab and Shift+Tab moving sequentially through every row, including unrealized ones.
+            // Keep Tab, Shift+Tab, Up, and Down moving sequentially through unrealized middle rows.
             void OnRowPreviewKeyDown(int index, Button row, KeyEventArgs e)
             {
-                if (e.Key != Key.Tab) return;
                 var mods = Keyboard.Modifiers;
-                if (mods == ModifierKeys.None)
+                if (e.Key == Key.Tab)
                 {
-                    var focused = Keyboard.FocusedElement as DependencyObject;
-                    if (focused != null && HasFocusableAfter(row, focused)) return;
+                    if (mods == ModifierKeys.None)
+                    {
+                        var focused = Keyboard.FocusedElement as DependencyObject;
+                        if (focused != null && HasFocusableAfter(row, focused)) return;
+                        if (index + 1 < items.Count)
+                        {
+                            e.Handled = true;
+                            FocusRow(index + 1, false);
+                        }
+                    }
+                    else if (mods == ModifierKeys.Shift)
+                    {
+                        var focused = Keyboard.FocusedElement as DependencyObject;
+                        if (focused != null && focused != row) return;
+                        if (index - 1 >= 0)
+                        {
+                            e.Handled = true;
+                            FocusRow(index - 1, true);
+                        }
+                    }
+                }
+                else if (e.Key == Key.Down && mods == ModifierKeys.None)
+                {
                     if (index + 1 < items.Count)
                     {
                         e.Handled = true;
                         FocusRow(index + 1, false);
                     }
                 }
-                else if (mods == ModifierKeys.Shift)
+                else if (e.Key == Key.Up && mods == ModifierKeys.None)
                 {
-                    var focused = Keyboard.FocusedElement as DependencyObject;
-                    if (focused != null && focused != row) return;
                     if (index - 1 >= 0)
                     {
                         e.Handled = true;
-                        FocusRow(index - 1, true);
+                        FocusRow(index - 1, false);
                     }
                 }
             }
@@ -500,11 +441,11 @@ namespace TaskbarMusic
                 pinningIndex = index;
                 try
                 {
-                    EnsureRealized(index, GetWidth());
+                    EnsureRealized(index);
                     ScrollRowIntoView(index);
                     UpdateLayout();
                     Entry entry;
-                    if (!realized.TryGetValue(index, out entry)) entry = EnsureRealized(index, GetWidth());
+                    if (!realized.TryGetValue(index, out entry)) entry = EnsureRealized(index);
                     var target = focusEnd ? LastFocusable(entry.Element) : entry.Element;
                     if (target != null) target.Focus();
                 }
@@ -515,8 +456,8 @@ namespace TaskbarMusic
             {
                 if (released || index < 0 || index >= items.Count) return;
                 double panelTop = GetPanelTop();
-                double rowTop = panelTop + OffsetOf(index);
-                double rowBottom = rowTop + HeightOf(index);
+                double rowTop = panelTop + index * rowHeight;
+                double rowBottom = rowTop + rowHeight;
                 double viewport = scroll.ViewportHeight > 0 ? scroll.ViewportHeight : owner.panelHeight;
                 double sticky = owner.IsCompactView ? owner.smallHeight + owner.headerHeight : 0;
                 double visibleTop = scroll.VerticalOffset + sticky;
@@ -550,9 +491,10 @@ namespace TaskbarMusic
                 protected override AutomationControlType GetAutomationControlTypeCore() { return AutomationControlType.List; }
                 protected override string GetClassNameCore() { return "RowListPanel"; }
                 protected override bool IsContentElementCore() { return true; }
-                protected override bool IsControlElementCore() { return false; }
+                protected override bool IsControlElementCore() { return true; }
                 protected override List<AutomationPeer> GetChildrenCore()
                 {
+                    if (panel.released) return new List<AutomationPeer>();
                     var list = new List<AutomationPeer>(panel.items.Count);
                     for (int i = 0; i < panel.items.Count; i++)
                     {
@@ -590,7 +532,17 @@ namespace TaskbarMusic
                 protected override bool IsPasswordCore() { return false; }
                 protected override bool IsRequiredForFormCore() { return false; }
                 protected override bool HasKeyboardFocusCore() { return false; }
-                protected override bool IsOffscreenCore() { return true; }
+                protected override bool IsOffscreenCore()
+                {
+                    if (panel.released || panel.rowHeight <= 0) return true;
+                    double panelTop = panel.GetPanelTop();
+                    double rowTop = panelTop + index * panel.rowHeight;
+                    double rowBottom = rowTop + panel.rowHeight;
+                    double viewport = panel.scroll.ViewportHeight > 0 ? panel.scroll.ViewportHeight : panel.owner.panelHeight;
+                    double visTop = panel.scroll.VerticalOffset;
+                    double visBottom = visTop + viewport;
+                    return rowBottom <= visTop || rowTop >= visBottom;
+                }
                 protected override Rect GetBoundingRectangleCore() { return Rect.Empty; }
                 protected override Point GetClickablePointCore() { return new Point(double.NaN, double.NaN); }
                 protected override List<AutomationPeer> GetChildrenCore() { return null; }
