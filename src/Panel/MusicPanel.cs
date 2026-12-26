@@ -782,8 +782,8 @@ namespace TaskbarMusic
             };
             // Thumbnails are already decoded to their target size, so Linear avoids extra Fant shader cost during scroll.
             RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.Linear);
-            // Ask for the pixels drawn inside the 1-wide border. An address with no size may not be square: as before.
-            bool sized = url != null && System.Text.RegularExpressions.Regex.IsMatch(url, @"=w\d+-h\d+|=s\d+");
+            // Ask for the pixels drawn inside the 1-wide border. One that names no size, or not a square, is asked for as before.
+            bool sized = url != null && System.Text.RegularExpressions.Regex.IsMatch(url, @"=w(\d+)-h\1(?!\d)|=s\d+");
             b.Sharper = scale => Fill(b, url, !sized ? (size > 60 ? 280 : 120) : (int)(Math.Round((size > 60 ? CardSize : size) * scale) - 2 * Math.Round(scale, MidpointRounding.AwayFromZero)));
             b.Sharper(VisualTreeHelper.GetDpi(this).DpiScaleY);
             return b;
