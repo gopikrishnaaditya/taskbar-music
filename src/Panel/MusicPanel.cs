@@ -277,7 +277,7 @@ namespace TaskbarMusic
             Closing += (s, e) => { if (!closingForGood) { e.Cancel = true; Hide(); } };
 
             var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-            tick.Tick += (s, e) => { (IsCompactView ? smallPlayer : bigPlayer).RenderTime(); };
+            tick.Tick += (s, e) => { (IsCompactView ? smallPlayer : bigPlayer).RenderTime(); ReadyNextLyrics(); };
             IsVisibleChanged += (s, e) =>
             {
                 if (IsVisible)

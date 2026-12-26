@@ -32,6 +32,8 @@ namespace TaskbarMusic
         readonly List<Line> untimed = new List<Line>();
         EnglishLetters letters;
         DateTime readingUntil; // you scrolled, so the page waits before it follows again
+        static readonly TimeSpan Early = TimeSpan.FromSeconds(20);
+        string readiedFor; // the song during which the next one's words were asked for
 
         void ShowLyrics(Dictionary<string, object> data)
         {
@@ -136,6 +138,27 @@ namespace TaskbarMusic
             var first = lines.FirstOrDefault(l => l.Button.TranslatePoint(new Point(0, 0), content).Y - top >= target - 8);
             if (lineNow > 0 && first != null) target = Math.Max(hasBig ? Travel : 0, first.Button.TranslatePoint(new Point(0, 0), content).Y - top - 4);
             if (Math.Abs(target - (smoothScrolling ? scrollTarget : scroll.VerticalOffset)) > 1) ScrollVerticalTo(target, false);
+        }
+
+        // Near the end of a song whose words are on screen, those of the next one are fetched, so they are there at once.
+        async void ReadyNextLyrics()
+        {
+            if (currentTab != "Lyrics" || back.Count > 0 || link.Player == null || !media.FromPlayer || !media.IsPlaying) return;
+            if (media.Id != pageSong || media.Id == readiedFor || media.Duration <= TimeSpan.Zero || media.Duration - media.Position > Early) return;
+            readiedFor = media.Id;
+            try
+            {
+                string next = Json.Text(await link.Request("upNext"), "id");
+                if (next.Length == 0 || link.Player == null) return;
+                var kept = PageCache.Get("lyrics " + next, link.Player);
+                if (kept != null && kept.Fresh) return;
+                var data = await link.Request("lyrics", new Dictionary<string, object> { { "videoId", next } });
+                if (!data.ContainsKey("lines") && Json.Text(data, "text").Length == 0) return; // ask again when it plays
+                kept = PageCache.Get("lyrics " + next, link.Player);
+                if (kept != null && kept.Fresh) return; // you skipped to it, and its own load was quicker
+                PageCache.Put("lyrics " + next, data, link.Player);
+            }
+            catch (Exception ex) { Log.Info("Could not fetch the next lyrics early: " + ex.Message); }
         }
 
         void Reading() { if (lines.Count > 0) { readingUntil = DateTime.UtcNow.AddSeconds(4); SyncLyrics(); } }
