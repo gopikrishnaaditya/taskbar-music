@@ -20,12 +20,14 @@ offers a Next button, which ordinary videos do not.
 
 ## Install
 
-1. Download `TaskbarMusic-1.12.0.zip` from [Releases](../../releases/latest) and unpack it somewhere it can stay.
-2. Open `TaskbarMusic.exe`.
+Download **TaskbarMusic-Setup** from [Releases](../../releases/latest) and open it. It installs for you only, needs no
+administrator, and updates an older copy in place. To remove it, use Windows' **Settings > Apps**.
+
+Prefer no installer? Take the zip instead, unpack it somewhere it can stay, and open `TaskbarMusic.exe`.
 
 Needs 64-bit Windows 11. The program is not signed, so Windows may warn about an unknown publisher: choose
-**More info**, then **Run anyway**. If you used it as Now Playing Widget, close that first; your settings and sign-in
-move over by themselves.
+**More info**, then **Run anyway**. If you used it as Now Playing Widget, your settings and sign-in
+move over by themselves (with the zip, close the old one first).
 
 ## Using it
 
@@ -59,7 +61,8 @@ This builds `build\TaskbarMusic.exe`, installs it to
 `%LOCALAPPDATA%\Programs\TaskbarMusic` and starts it. On start the app adds
 its Start menu icon and, if you turned it on from the widget's right-click menu, its startup entry.
 
-To build only: `.\scripts\build.ps1`. To remove everything: `.\scripts\uninstall.ps1`.
+To build only: `.\scripts\build.ps1`. To make the installer and the zip: `.\scripts\package.ps1`, which needs
+[Inno Setup 6](https://jrsoftware.org/isinfo.php). To remove everything: `.\scripts\uninstall.ps1`.
 
 ## Where things live
 
@@ -72,7 +75,8 @@ To build only: `.\scripts\build.ps1`. To remove everything: `.\scripts\uninstall
 | `src/Media/` | What's playing, from the player, browsers and desktop apps; the music services; app volume; cover images |
 | `src/Platform/` | Windows calls, start-up entry, Start menu icon, settings folder, logs |
 | `lib/` | Microsoft's WebView2 library (its licence is beside it) |
-| `scripts/` | Build, install, uninstall |
+| `installer/` | The installer |
+| `scripts/` | Build, install, uninstall, package |
 | `%LOCALAPPDATA%\TaskbarMusic` | `settings.json`, the widget's position, `diagnostics.log` your last Home and Playlists pages, and the built-in player's sign-in, in `player` (kept across reinstalls) |
 
 ## Troubleshooting
