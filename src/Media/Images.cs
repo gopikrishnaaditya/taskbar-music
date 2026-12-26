@@ -52,14 +52,29 @@ namespace TaskbarMusic
         static async Task<BitmapSource> Fetch(LinkedListNode<Cover> node, int pixels)
         {
             BitmapSource image = null;
-            try
-            {
-                var bytes = await http.GetByteArrayAsync(node.Value.Url).ConfigureAwait(false);
-                image = Decode(bytes, pixels);
-            }
-            catch (Exception) { }
+            string url = node.Value.Url;
+            int era = CoverCache.Era;
+            // Only asking whether there is a copy happens here, so downloads still start in the order they were asked for.
+            if (CoverCache.Fresh(url)) image = await Task.Run(() => FromDisk(url, pixels)).ConfigureAwait(false);
+            if (image == null)
+                try
+                {
+                    var bytes = await http.GetByteArrayAsync(url).ConfigureAwait(false);
+                    image = Decode(bytes, pixels);
+                    CoverCache.Keep(url, bytes, era); // the picture does not wait for the disk
+                }
+                catch (Exception) { }
+            // Offline: an old copy is better than none.
+            if (image == null) image = await Task.Run(() => FromDisk(url, pixels)).ConfigureAwait(false);
             Arrived(node, image);
             return image;
+        }
+
+        static BitmapSource FromDisk(string url, int pixels)
+        {
+            var bytes = CoverCache.Read(url);
+            try { return bytes == null ? null : Decode(bytes, pixels); }
+            catch (Exception) { return null; } // damaged: download it again
         }
 
         // Counts a cover that has loaded and makes room for it; a failed one is forgotten, to be tried again.
