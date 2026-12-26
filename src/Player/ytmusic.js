@@ -242,24 +242,31 @@
         return list.map((s, i) => [s, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([s]) => s);
       };
       if (emit && all.length && (next || own)) emit({ title: 'Home', sections: sort(all.slice()) });
-      let incomplete = false;
-      for (let n = 0; next && n < 6; n++) { // the widget waits 12 seconds
+      let pages = 1, failed = false;
+      for (let n = 0; next && n < 6 && Date.now() - started < 6000; n++) { // the widget waits 12 seconds
         if (startAccount !== account()) return { title: 'Home', sections: [] };
-        if (Date.now() - started >= 6000) { incomplete = true; break; }
         const more = await fetchYt('/browse', { continuation: next }, 9500 - (Date.now() - started)).catch(() => null); // Home still works without the rest
-        if (!more) { incomplete = true; break; }
+        if (!more) { failed = true; break; }
         const part = more.continuationContents?.sectionListContinuation;
         if (!part) break;
         all.push(...sections(part.contents).map(({ title, items }) => ({ title, items })));
+        pages++;
         next = part.continuations?.[0]?.nextContinuationData?.continuation;
       }
       if (startAccount !== account()) return { title: 'Home', sections: [] };
       const lists = await own; // Home still works without them
       if (startAccount !== account()) return { title: 'Home', sections: [] };
-      if (own && !lists) incomplete = true;
+      if (own && !lists) failed = true;
       const mine = lists ? page('', lists).sections.flatMap((s) => s.items) : [];
       if (mine.length) all.push({ title: 'Your playlists', items: mine });
-      return { title: 'Home', partial: incomplete || undefined, playlists: lists ? page('Playlists', lists) : undefined, sections: sort(all) };
+      // Page 1 alone after a drop is never saved; 2+ pages after a drop are saved as stale so they show at once next time and refresh.
+      return {
+        title: 'Home',
+        partial: failed && pages === 1 ? true : undefined,
+        stale: failed && pages > 1 ? true : undefined,
+        playlists: lists ? page('Playlists', lists) : undefined,
+        sections: sort(all),
+      };
     },
     playlists: async () => {
       if (!window.ytcfg?.get('LOGGED_IN')) throw new Error('Sign in to YouTube Music to see your playlists.');
