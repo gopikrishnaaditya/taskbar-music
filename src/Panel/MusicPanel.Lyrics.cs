@@ -153,7 +153,10 @@ namespace TaskbarMusic
                 var kept = PageCache.Get("lyrics " + next, link.Player);
                 if (kept != null && kept.Fresh) return;
                 var data = await link.Request("lyrics", new Dictionary<string, object> { { "videoId", next } });
-                PageCache.Put("lyrics " + Json.Text(data, "id"), data, link.Player); // under the song they belong to
+                if (!data.ContainsKey("lines") && Json.Text(data, "text").Length == 0) return; // ask again when it plays
+                kept = PageCache.Get("lyrics " + next, link.Player);
+                if (kept != null && kept.Fresh) return; // you skipped to it, and its own load was quicker
+                PageCache.Put("lyrics " + next, data, link.Player);
             }
             catch (Exception ex) { Log.Info("Could not fetch the next lyrics early: " + ex.Message); }
         }
