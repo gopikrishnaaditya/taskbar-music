@@ -161,6 +161,9 @@
     }
   };
 
+  // Queue rows are sometimes wrapped, when a song also has a video version.
+  const unwrap = (raw) => raw?.playlistPanelVideoRenderer ?? raw?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
+
   // Just the playing song, cached while the track and queue shape stay the same so the 1-second
   // poll doesn't rebuild and search the whole queue every tick.
   let cachedItemKey = '';
@@ -173,7 +176,6 @@
     const sel = q?.selectedItemIndex ?? -1;
     const key = `${videoId}|${itemsLen}|${autoLen}|${sel}`;
     if (key === cachedItemKey) return cachedItem;
-    const unwrap = (raw) => raw?.playlistPanelVideoRenderer ?? raw?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
     let found = null;
     const selected = unwrap((sel >= 0 && sel < itemsLen ? q.items[sel] : q?.automixItems?.[sel - itemsLen]));
     if (selected?.videoId === videoId) found = selected;
@@ -205,7 +207,7 @@
     if (now < 0) now = at;
     return list.map((i, index) => i && {
       title: text(i.title), subtitle: text(i.longBylineText).split(' • ')[0], length: text(i.lengthText),
-      art: art(i.thumbnail), index, current: index === now, play: 'queue', browseId: '',
+      art: art(i.thumbnail), index, current: index === now, play: `queue ${i.videoId}`, browseId: '',
     }).filter(Boolean);
   }
 
@@ -218,6 +220,19 @@
     const data = await r.json();
     const lines = (find(data, 'timedLyricsData')[0] ?? []).map((l) => ({ at: Number(l.cueRange?.startTimeMilliseconds), text: l.lyricLine ?? '' })).filter((l) => l.at >= 0);
     return lines.length > 1 ? { lines, source: find(data, 'sourceMessage')[0] ?? '' } : null;
+  }
+
+  const open = (endpoint) => app().dispatchEvent(new CustomEvent('yt-navigate', { bubbles: true, composed: true, detail: { endpoint } }));
+
+  // SET_INDEX only reaches the queued songs. An automatic pick after them is opened like a search result.
+  function playRow(index, videoId) {
+    const q = store().getState().queue;
+    const rows = [...(q.items ?? []), ...(q.automixItems ?? [])].map(unwrap);
+    // The queue can change under the page on screen (a clicked pick moves up), so go by the row's song.
+    if (rows[index]?.videoId !== videoId) index = rows.findIndex((r) => r?.videoId === videoId);
+    if (index < 0) return;
+    if (index < (q.items?.length ?? 0)) return store().dispatch({ type: 'SET_INDEX', payload: index });
+    open(rows[index].navigationEndpoint ?? { watchEndpoint: { videoId } });
   }
 
   const requests = {
@@ -276,12 +291,8 @@
     },
     queue: async () => ({ title: 'Queue', sections: [{ title: '', items: queueItems() }] }),
     play: async ({ play, index }) => {
-      if (play === 'queue') store().dispatch({ type: 'SET_INDEX', payload: index });
-      else {
-        app().dispatchEvent(new CustomEvent('yt-navigate', {
-          bubbles: true, composed: true, detail: { endpoint: JSON.parse(play) },
-        }));
-      }
+      if (play.startsWith('queue ')) playRow(index, play.slice(6));
+      else open(JSON.parse(play));
       return {};
     },
   };
