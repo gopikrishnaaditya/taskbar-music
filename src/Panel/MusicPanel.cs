@@ -510,6 +510,7 @@ namespace TaskbarMusic
             {
                 if (id != loadId || link.Player != player || Json.Text(part, "account") != player.Account) return;
                 ShowData(part, name);
+                loadedAt = DateTime.MinValue; // if the rest fails, the next open tries again
                 early = new HashSet<string>(Json.List(part, "sections").Select(s => Json.Write(s)));
             };
             try
@@ -532,7 +533,7 @@ namespace TaskbarMusic
                 loadedAt = DateTime.Now;
                 // Never swap what you are pointing at or have scrolled to; the new version is there next time.
                 bool inUse = (kept != null || early != null) && (body.IsMouseOver || body.IsKeyboardFocusWithin || scroll.VerticalOffset > (EffectiveCompact && hasBig ? Travel : 0) + 4);
-                if (early != null && inUse) AddSections(Json.List(data, "sections").Where(s => !early.Contains(Json.Write(s))), name);
+                if (early != null && inUse && shownPage == "home") AddSections(Json.List(data, "sections").Where(s => !early.Contains(Json.Write(s))), name);
                 else if (kept == null || changed && !inUse) ShowData(data, name);
                 if (name == "home") Warm();
             }
