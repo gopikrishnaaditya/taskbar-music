@@ -209,12 +209,25 @@
     }).filter(Boolean);
   }
 
+  // The song after this one, as the queue stands now. '' when there is none, or this one repeats.
+  function nextId() {
+    const q = store()?.getState()?.queue;
+    const playing = player()?.getVideoData?.()?.video_id;
+    if (!q || !playing || q.repeatMode === 'ONE') return '';
+    const list = [...(q.items ?? []), ...(q.automixItems ?? [])];
+    const song = (raw) => (raw?.playlistPanelVideoRenderer ?? raw?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer)?.videoId;
+    let at = q.selectedItemIndex ?? -1; // the same song can be in a queue twice
+    if (song(list[at]) !== playing) at = list.findIndex((raw) => song(raw) === playing);
+    return at < 0 ? '' : song(list[at + 1] ?? (q.repeatMode === 'ALL' ? list[0] : null)) ?? '';
+  }
+
   // YouTube Music gives line timings only to its phone app, so ask as that. No sign-in is sent.
   async function timedLyrics(browseId) {
     const r = await fetch('/youtubei/v1/browse?prettyPrint=false', {
       method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(6000),
       body: JSON.stringify({ context: { client: { clientName: 'ANDROID_MUSIC', clientVersion: '7.21.50', hl: window.ytcfg?.get('HL') ?? 'en' } }, browseId }),
     });
+    if (!r.ok) throw new Error('YouTube Music did not answer');
     const data = await r.json();
     const lines = (find(data, 'timedLyricsData')[0] ?? []).map((l) => ({ at: Number(l.cueRange?.startTimeMilliseconds), text: l.lyricLine ?? '' })).filter((l) => l.at >= 0);
     return lines.length > 1 ? { lines, source: find(data, 'sourceMessage')[0] ?? '' } : null;
@@ -263,15 +276,21 @@
       return page(text(header.title) || title || '', data, { play });
     },
     search: async ({ query }) => page('Search', await fetchYt('/search', { query })),
-    lyrics: async () => {
-      const { video_id: videoId, title } = player()?.getVideoData?.() ?? {};
+    upNext: async () => ({ id: nextId() }),
+    // videoId: a song that is not playing yet.
+    lyrics: async ({ videoId: early }) => {
+      const { video_id: videoId, title } = early ? { video_id: early, title: '' } : player()?.getVideoData?.() ?? {};
       if (!videoId) return { title: '', text: '' };
-      const next = await fetchYt('/next', { videoId });
+      // The page joins a request onto an identical one still waiting. Early ones are marked apart,
+      // so one that hangs cannot hold up the normal load of the same song.
+      const apart = early ? { isAudioOnly: true } : {};
+      const next = await fetchYt('/next', { videoId, ...apart });
       const browseId = find(next, 'browseId').find((id) => String(id).startsWith('MPLY'));
       if (!browseId) return { title, id: videoId, text: '' };
-      const timed = await timedLyrics(browseId).catch(() => null);
+      // Asked early, a failure keeps nothing, so words without timing never stand in for timed ones.
+      const timed = await timedLyrics(browseId).catch((e) => { if (early) throw e; return null; });
       if (timed) return { title, id: videoId, ...timed };
-      const shelf = find(await fetchYt('/browse', { browseId }), 'musicDescriptionShelfRenderer')[0];
+      const shelf = find(await fetchYt('/browse', { browseId, ...apart }), 'musicDescriptionShelfRenderer')[0];
       return { title, id: videoId, text: text(shelf?.description), source: text(shelf?.footer) };
     },
     queue: async () => ({ title: 'Queue', sections: [{ title: '', items: queueItems() }] }),
