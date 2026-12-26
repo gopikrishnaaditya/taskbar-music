@@ -223,11 +223,9 @@
   const requests = {
     home: async (_args, emit) => {
       const started = Date.now();
-      const startAccount = account();
       // Home arrives in pages; the personal shelves are often past the first one.
       const own = window.ytcfg?.get('LOGGED_IN') ? fetchYt('/browse', { browseId: 'FEmusic_liked_playlists' }).catch(() => null) : null;
       const first = await fetchYt('/browse', { browseId: 'FEmusic_home' });
-      if (startAccount !== account()) return { title: 'Home', sections: [] };
       const all = page('Home', first).sections;
       let next = find(first, 'nextContinuationData')[0]?.continuation;
       // Your picks first: mixes made for you, then quick picks, then your playlists.
@@ -241,32 +239,19 @@
         const rank = (s) => { const i = kinds.findIndex(([k]) => k === s.kind); return i < 0 ? kinds.length : i; };
         return list.map((s, i) => [s, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([s]) => s);
       };
-      if (emit && all.length && (next || own)) emit({ title: 'Home', sections: sort(all.slice()) });
-      let pages = 1, failed = false;
+      if (all.length && (next || own)) emit({ title: 'Home', sections: sort(all.slice()) });
       for (let n = 0; next && n < 6 && Date.now() - started < 6000; n++) { // the widget waits 12 seconds
-        if (startAccount !== account()) return { title: 'Home', sections: [] };
         const more = await fetchYt('/browse', { continuation: next }, 9500 - (Date.now() - started)).catch(() => null); // Home still works without the rest
-        if (!more) { failed = true; break; }
+        if (!more) break;
         const part = more.continuationContents?.sectionListContinuation;
         if (!part) break;
         all.push(...sections(part.contents).map(({ title, items }) => ({ title, items })));
-        pages++;
         next = part.continuations?.[0]?.nextContinuationData?.continuation;
       }
-      if (startAccount !== account()) return { title: 'Home', sections: [] };
       const lists = await own; // Home still works without them
-      if (startAccount !== account()) return { title: 'Home', sections: [] };
-      if (own && !lists) failed = true;
       const mine = lists ? page('', lists).sections.flatMap((s) => s.items) : [];
       if (mine.length) all.push({ title: 'Your playlists', items: mine });
-      // Page 1 alone after a drop is never saved; 2+ pages after a drop are saved as stale so they show at once next time and refresh.
-      return {
-        title: 'Home',
-        partial: failed && pages === 1 ? true : undefined,
-        stale: failed && pages > 1 ? true : undefined,
-        playlists: lists ? page('Playlists', lists) : undefined,
-        sections: sort(all),
-      };
+      return { title: 'Home', playlists: lists ? page('Playlists', lists) : undefined, sections: sort(all) };
     },
     playlists: async () => {
       if (!window.ytcfg?.get('LOGGED_IN')) throw new Error('Sign in to YouTube Music to see your playlists.');
@@ -447,11 +432,9 @@
     }
     if (m.type === 'request') {
       try {
-        let whose = account(); // whose pages these are
-        const emit = (part) => {
-          if (whose === account()) send({ type: 'partial', id: m.id, data: { ...part, account: whose ?? '' } });
-        };
         const ask = () => requests[m.name](m.args ?? {}, emit);
+        let whose = account(); // whose pages these are
+        const emit = (part) => whose === account() && send({ type: 'partial', id: m.id, data: { ...part, account: whose ?? '' } });
         let data = await ask();
         if (m.name !== 'play' && whose !== account()) { whose = account(); data = await ask(); } // you switched meanwhile
         send({ type: 'result', id: m.id, data: { ...data, account: whose ?? '' } });

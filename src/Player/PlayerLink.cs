@@ -88,10 +88,8 @@ namespace TaskbarMusic
             }
             else if (type == "partial")
             {
-                int id = (int)Json.Number(m, "id");
                 Action<Dictionary<string, object>> onPart;
-                if (!partials.TryGetValue(id, out onPart)) return;
-                onPart(Json.Object(m, "data") ?? new Dictionary<string, object>());
+                if (partials.TryGetValue((int)Json.Number(m, "id"), out onPart)) onPart(Json.Object(m, "data"));
             }
             else if (type == "result")
             {
