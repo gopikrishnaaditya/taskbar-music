@@ -12,12 +12,20 @@ namespace TaskbarMusic
     static class Images
     {
         static readonly HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        static readonly Dictionary<string, Task<BitmapSource>> cache = new Dictionary<string, Task<BitmapSource>>();
+
+        // Covers are kept decoded, so the cache is limited by the memory they take, and the ones unused longest
+        // go first. 128 MB holds 400 cards, or some 110 of the large covers the player shows.
+        const long Limit = 128 << 20;
+        class Cover { public string Url; public Task<BitmapSource> Loading; public long Bytes; }
+        // Downloads finish on other threads, so these are only touched while holding cache.
+        static readonly Dictionary<string, LinkedListNode<Cover>> cache = new Dictionary<string, LinkedListNode<Cover>>();
+        static readonly LinkedList<Cover> used = new LinkedList<Cover>(); // least recently used first
+        static long held, dropped;
 
         // Windows allows two downloads at a time from one place, which makes a page of covers trickle in.
         static Images() { System.Net.ServicePointManager.DefaultConnectionLimit = 12; }
 
-        public static void Forget() { cache.Clear(); }
+        public static void Forget() { lock (cache) { cache.Clear(); used.Clear(); held = 0; } }
 
         // Returns null if the image cannot be loaded.
         public static Task<BitmapSource> Load(string url, int pixels = 120)
@@ -26,20 +34,82 @@ namespace TaskbarMusic
             // Google's image servers return whatever size the address asks for.
             url = Regex.Replace(url, @"=w\d+-h\d+", "=w" + pixels + "-h" + pixels);
             url = Regex.Replace(url, @"=s\d+", "=s" + pixels);
-            Task<BitmapSource> task;
-            if (cache.TryGetValue(url, out task) && !(task.IsCompleted && task.Result == null)) return task;
-            if (cache.Count > 400) cache.Clear();
-            return cache[url] = Fetch(url, pixels);
+            lock (cache)
+            {
+                LinkedListNode<Cover> node;
+                if (cache.TryGetValue(url, out node))
+                {
+                    used.Remove(node);
+                    used.AddLast(node);
+                    return node.Value.Loading;
+                }
+                node = cache[url] = used.AddLast(new Cover { Url = url });
+                return node.Value.Loading = Fetch(node, pixels);
+            }
         }
 
-        static async Task<BitmapSource> Fetch(string url, int pixels)
+        static async Task<BitmapSource> Fetch(LinkedListNode<Cover> node, int pixels)
         {
-            try
+            BitmapSource image = null;
+            string url = node.Value.Url;
+            int era = CoverCache.Era;
+            // Only asking whether there is a copy happens here, so downloads still start in the order they were asked for.
+            if (CoverCache.Fresh(url)) image = await Task.Run(() => FromDisk(url, pixels)).ConfigureAwait(false);
+            if (image == null)
+                try
+                {
+                    var bytes = await http.GetByteArrayAsync(url).ConfigureAwait(false);
+                    image = Decode(bytes, pixels);
+                    // The picture does not wait for the disk. The large cover of each song you play is not kept: that would
+                    // list what you listened to, and push out the covers of your pages.
+                    if (pixels < 544) CoverCache.Keep(url, bytes, era);
+                }
+                catch (Exception) { }
+            // Offline: an old copy is better than none.
+            if (image == null) image = await Task.Run(() => FromDisk(url, pixels)).ConfigureAwait(false);
+            Arrived(node, image);
+            return image;
+        }
+
+        static BitmapSource FromDisk(string url, int pixels)
+        {
+            var bytes = CoverCache.Read(url);
+            try { return bytes == null ? null : Decode(bytes, pixels); }
+            catch (Exception) { return null; } // damaged: download it again
+        }
+
+        // Counts a cover that has loaded and makes room for it; a failed one is forgotten, to be tried again.
+        static void Arrived(LinkedListNode<Cover> node, BitmapSource image)
+        {
+            bool collect;
+            lock (cache)
             {
-                var bytes = await http.GetByteArrayAsync(url).ConfigureAwait(false);
-                return Decode(bytes, pixels);
+                if (node.List == null) return; // Forget was called while it was loading
+                if (image == null) { Drop(node); return; }
+                held += node.Value.Bytes = (long)(image.PixelWidth * image.Format.BitsPerPixel + 7) / 8 * image.PixelHeight;
+                for (var oldest = used.First; oldest != null && held > Limit; )
+                {
+                    var next = oldest.Next;
+                    if (oldest.Value.Bytes > 0) // those still loading stay shared
+                    {
+                        dropped += oldest.Value.Bytes;
+                        Drop(oldest);
+                    }
+                    oldest = next;
+                }
+                collect = dropped >= Limit / 4;
+                if (collect) dropped = 0;
             }
-            catch (Exception) { return null; }
+            // A dropped cover's pixels stay allocated until a full collection, which can be hundreds of songs
+            // away, so ask for one now and then. It runs in the background.
+            if (collect) GC.Collect(2, GCCollectionMode.Forced, false);
+        }
+
+        static void Drop(LinkedListNode<Cover> node)
+        {
+            used.Remove(node);
+            cache.Remove(node.Value.Url);
+            held -= node.Value.Bytes;
         }
 
         // A soft, heavily blurred version of the cover, calmed down so text on top stays readable:

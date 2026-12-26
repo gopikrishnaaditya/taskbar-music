@@ -77,7 +77,7 @@ To build only: `.\scripts\build.ps1`. To make the installer and the zip: `.\scri
 | `lib/` | Microsoft's WebView2 library (its licence is beside it) |
 | `installer/` | The installer |
 | `scripts/` | Build, install, uninstall, package |
-| `%LOCALAPPDATA%\TaskbarMusic` | `settings.json`, the widget's position, `diagnostics.log` your last Home and Playlists pages, and the built-in player's sign-in, in `player` (kept across reinstalls) |
+| `%LOCALAPPDATA%\TaskbarMusic` | `settings.json`, the widget's position, `diagnostics.log` your last Home and Playlists pages, cover images, in `covers` (at most 50 MB), and the built-in player's sign-in, in `player` (kept across reinstalls) |
 
 ## Troubleshooting
 
@@ -92,8 +92,9 @@ To build only: `.\scripts\build.ps1`. To make the installer and the zip: `.\scri
 ## Privacy
 
 There is no account with us, no tracking and no server of ours. The widget talks to YouTube Music, as a browser
-would, and loads cover images. You sign in on Google's own page; the sign-in, your settings and your last Home and
-Playlists pages stay in `%LOCALAPPDATA%\TaskbarMusic` on your PC. Delete that folder to remove them.
+would, and loads cover images. You sign in on Google's own page; the sign-in, your settings, your last Home and
+Playlists pages and the covers on pages you have opened stay in `%LOCALAPPDATA%\TaskbarMusic` on your PC. The saved pages and
+covers are cleared when the account changes or the player is turned off. Delete that folder to remove everything.
 
 ## Licence
 

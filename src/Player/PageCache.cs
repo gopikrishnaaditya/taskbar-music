@@ -75,6 +75,7 @@ namespace TaskbarMusic
         public static void Clear()
         {
             pages.Clear();
+            CoverCache.Clear();
             foreach (string key in OnDisk)
                 try { File.Delete(FileOf(key)); }
                 catch (IOException ex) { Log.Write(ex); }
