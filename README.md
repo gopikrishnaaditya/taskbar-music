@@ -89,7 +89,7 @@ To build only: `.\scripts\build.ps1`. To remove everything: `.\scripts\uninstall
 
 There is no account with us, no tracking and no server of ours. The widget talks to YouTube Music, as a browser
 would, and loads cover images. You sign in on Google's own page; the sign-in, your settings, your last Home and
-Playlists pages and the covers you have seen stay in `%LOCALAPPDATA%\TaskbarMusic` on your PC. The saved pages and
+Playlists pages and the covers on pages you have opened stay in `%LOCALAPPDATA%\TaskbarMusic` on your PC. The saved pages and
 covers are cleared when the account changes or the player is turned off. Delete that folder to remove everything.
 
 ## Licence

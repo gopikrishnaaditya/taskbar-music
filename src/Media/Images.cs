@@ -44,7 +44,6 @@ namespace TaskbarMusic
                     return node.Value.Loading;
                 }
                 node = cache[url] = used.AddLast(new Cover { Url = url });
-                // A download that fails at once has already left the cache when this returns.
                 return node.Value.Loading = Fetch(node, pixels);
             }
         }
@@ -61,7 +60,9 @@ namespace TaskbarMusic
                 {
                     var bytes = await http.GetByteArrayAsync(url).ConfigureAwait(false);
                     image = Decode(bytes, pixels);
-                    CoverCache.Keep(url, bytes, era); // the picture does not wait for the disk
+                    // The picture does not wait for the disk. The large cover of each song you play is not kept: that would
+                    // list what you listened to, and push out the covers of your pages.
+                    if (pixels < 544) CoverCache.Keep(url, bytes, era);
                 }
                 catch (Exception) { }
             // Offline: an old copy is better than none.
