@@ -444,6 +444,7 @@ namespace TaskbarMusic
                     EnsureRealized(index);
                     ScrollRowIntoView(index);
                     UpdateLayout();
+                    ResetPeerChildren(); // the row may have been built without the range changing
                     Entry entry;
                     if (!realized.TryGetValue(index, out entry)) entry = EnsureRealized(index);
                     var target = focusEnd ? LastFocusable(entry.Element) : entry.Element;
