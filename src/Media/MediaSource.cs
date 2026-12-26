@@ -232,7 +232,7 @@ namespace TaskbarMusic
             await Task.Delay(5000);
             if (readiedId != id) return; // another song has its own turn
             var url = Json.Text(link.State, "nextArt");
-            if (!player || !link.Playing || Id != id || url.Length == 0) { readiedId = null; return; } // later, then
+            if (link.Player == null || !player || !link.Playing || Id != id || url.Length == 0) { readiedId = null; return; } // later, then
             // If it fails just as that song comes on, ask again, as we would have without this.
             if (await Images.Load(url, 544) == null && player && wantedArt == url) ShowPlayer();
         }
