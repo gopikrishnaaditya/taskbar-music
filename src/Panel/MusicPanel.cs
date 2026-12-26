@@ -761,9 +761,16 @@ namespace TaskbarMusic
 
         const double CardSize = 138;
 
+        // Tells its cover when the panel reaches a sharper screen.
+        class CoverBox : Border
+        {
+            public Action<double> Sharper;
+            protected override void OnDpiChanged(DpiScale old, DpiScale now) { if (now.DpiScaleY > old.DpiScaleY) Sharper(now.DpiScaleY); }
+        }
+
         Border Cover(string url, double size, string glyph)
         {
-            var b = new Border
+            var b = new CoverBox
             {
                 Width = size,
                 Height = size,
@@ -775,16 +782,20 @@ namespace TaskbarMusic
             };
             // Thumbnails are already decoded to their target size, so Linear avoids extra Fant shader cost during scroll.
             RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.Linear);
-            Fill(b, url, size > 60 ? 280 : 120);
+            // Ask for the pixels drawn inside the 1-wide border. An address with no size may not be square: as before.
+            bool sized = url != null && System.Text.RegularExpressions.Regex.IsMatch(url, @"=w\d+-h\d+|=s\d+");
+            b.Sharper = scale => Fill(b, url, !sized ? (size > 60 ? 280 : 120) : (int)(Math.Round((size > 60 ? CardSize : size) * scale) - 2 * Math.Round(scale, MidpointRounding.AwayFromZero)));
+            b.Sharper(VisualTreeHelper.GetDpi(this).DpiScaleY);
             return b;
         }
 
         static async void Fill(Border b, string url, int pixels)
         {
+            b.Tag = pixels;
             var loading = Images.Load(url, pixels);
             bool late = !loading.IsCompleted;
             var image = await loading;
-            if (image == null) return;
+            if (image == null || !pixels.Equals(b.Tag)) return; // or a sharper one was asked for meanwhile
             var picture = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
             if (!late || !SystemParameters.ClientAreaAnimation) { b.Background = picture; b.Child = null; return; }
             // Fades in over the grey placeholder.
