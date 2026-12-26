@@ -423,6 +423,8 @@
   chrome.webview.addEventListener('message', async ({ data: m }) => {
     if (m.type === 'command') {
       try { commands[m.name]?.(m.value); } catch (e) { console.warn('Taskbar Music:', e); }
+      // These buttons need not wait: report at once. Nothing is sent if the page has not changed yet.
+      if (m.name === 'shuffle' || m.name === 'repeat' || m.name === 'like') setTimeout(() => report(false), 0);
       setTimeout(() => report(true), 300);
       return;
     }
