@@ -73,7 +73,7 @@ To build only: `.\scripts\build.ps1`. To remove everything: `.\scripts\uninstall
 | `src/Platform/` | Windows calls, start-up entry, Start menu icon, settings folder, logs |
 | `lib/` | Microsoft's WebView2 library (its licence is beside it) |
 | `scripts/` | Build, install, uninstall |
-| `%LOCALAPPDATA%\TaskbarMusic` | `settings.json`, the widget's position, `diagnostics.log`, your last Home and Playlists pages, the playlists and albums you opened last, and the built-in player's sign-in, in `player` (kept across reinstalls) |
+| `%LOCALAPPDATA%\TaskbarMusic` | `settings.json`, the widget's position, `diagnostics.log` your last Home and Playlists pages, and the built-in player's sign-in, in `player` (kept across reinstalls) |
 
 ## Troubleshooting
 
