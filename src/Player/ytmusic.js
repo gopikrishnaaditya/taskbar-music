@@ -197,8 +197,7 @@
 
   function queueItems() {
     const q = store()?.getState()?.queue;
-    const list = [...(q?.items ?? []), ...(q?.automixItems ?? [])].map((raw) => raw.playlistPanelVideoRenderer
-      ?? raw.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer);
+    const list = [...(q?.items ?? []), ...(q?.automixItems ?? [])].map(unwrap);
     // The page's own position can lag behind, so trust the song that is really playing.
     const playing = player()?.getVideoData?.()?.video_id;
     const at = q?.selectedItemIndex ?? -1;
@@ -226,7 +225,7 @@
 
   // SET_INDEX only reaches the queued songs. An automatic pick after them is opened like a search result.
   function playRow(index, videoId) {
-    const q = store().getState().queue;
+    const q = store()?.getState()?.queue ?? {};
     const rows = [...(q.items ?? []), ...(q.automixItems ?? [])].map(unwrap);
     // The queue can change under the page on screen (a clicked pick moves up), so go by the row's song.
     if (rows[index]?.videoId !== videoId) index = rows.findIndex((r) => r?.videoId === videoId);
