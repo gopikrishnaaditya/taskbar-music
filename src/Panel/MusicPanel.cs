@@ -531,9 +531,10 @@ namespace TaskbarMusic
                 bool changed = PageCache.Put(name == "lyrics" ? PageCache.Key(name, args, Json.Text(data, "id")) : key, data, link.Player);
                 if (id != loadId) return;
                 loadedAt = DateTime.Now;
+                if (early != null && shownPage != name) return; // a message has replaced it, and its button brings Home back
                 // Never swap what you are pointing at or have scrolled to; the new version is there next time.
                 bool inUse = (kept != null || early != null) && (body.IsMouseOver || body.IsKeyboardFocusWithin || scroll.VerticalOffset > (EffectiveCompact && hasBig ? Travel : 0) + 4);
-                if (early != null && inUse && shownPage == "home") AddSections(Json.List(data, "sections").Where(s => !early.Contains(Json.Write(s))), name);
+                if (early != null && inUse && Json.Text(data, "account") == shownAccount) AddSections(Json.List(data, "sections").Where(s => !early.Contains(Json.Write(s))), name);
                 else if (kept == null || changed && !inUse) ShowData(data, name);
                 if (name == "home") Warm();
             }
