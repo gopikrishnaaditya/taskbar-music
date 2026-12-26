@@ -193,6 +193,24 @@
     return cachedItem;
   }
 
+  // The cover of the song after this one, so the widget can have it before it is needed. The queue is
+  // searched only when it or the song changes: the page replaces its lists rather than editing them.
+  let nextOf = [], cachedNextArt = '';
+
+  function nextArt(videoId) {
+    const q = store()?.getState()?.queue;
+    const of = [videoId, q?.items, q?.automixItems, q?.selectedItemIndex, q?.repeatMode];
+    if (of.every((x, i) => x === nextOf[i])) return cachedNextArt;
+    nextOf = of;
+    const list = [...(q?.items ?? []), ...(q?.automixItems ?? [])];
+    const song = (raw) => raw?.playlistPanelVideoRenderer ?? raw?.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
+    let at = q?.selectedItemIndex ?? -1; // the same song can be in a queue twice
+    if (song(list[at])?.videoId !== videoId) at = list.findIndex((raw) => song(raw)?.videoId === videoId);
+    const next = at < 0 ? null : song(list[at + 1] ?? (q.repeatMode === 'ALL' ? list[0] : null));
+    cachedNextArt = next ? art(next.thumbnail) : '';
+    return cachedNextArt;
+  }
+
   function queueItems() {
     const q = store()?.getState()?.queue;
     const list = [...(q?.items ?? []), ...(q?.automixItems ?? [])].map((raw) => raw.playlistPanelVideoRenderer
@@ -359,6 +377,7 @@
       && a.title === b.title
       && a.artist === b.artist
       && a.art === b.art
+      && a.nextArt === b.nextArt
       && a.playing === b.playing
       && a.duration === b.duration
       && a.canSeek === b.canSeek
@@ -388,6 +407,7 @@
         title: data.title,
         artist: now && now.title === data.title ? now.subtitle : (data.author ?? ''),
         art: (now && now.title === data.title && now.art) || (!ad && meta?.artwork?.[0]?.src) || '',
+        nextArt: nextArt(data.video_id),
         playing: !!v && !v.paused && !v.ended,
         position: ad ? 0 : p.getCurrentTime() || 0,
         duration: ad ? 0 : p.getDuration() || 0,
