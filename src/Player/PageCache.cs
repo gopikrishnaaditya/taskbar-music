@@ -78,22 +78,24 @@ namespace TaskbarMusic
 
         static void Save(string key, string text)
         {
+            string file = null;
             try
             {
-                if (Opened(key) && text.Length > LargestOpened) { File.Delete(FileOf(key)); return; } // or an older copy would stay
-                File.WriteAllText(FileOf(key), text, new UTF8Encoding(false));
+                file = FileOf(key);
+                if (Opened(key) && text.Length > LargestOpened) { File.Delete(file); return; } // or an older copy would stay
+                File.WriteAllText(file, text, new UTF8Encoding(false));
                 if (Opened(key)) DeleteOpened(MostOpened);
             }
-            catch (IOException ex) { Log.Write(ex); }
+            catch (IOException ex) { Log.Write(ex); if (file != null && Opened(key)) Delete(file); } // it may be half written
             catch (UnauthorizedAccessException ex) { Log.Write(ex); }
         }
 
-        // All but the newest few.
+        // All but the newest few, and those too old to be shown.
         static void DeleteOpened(int keep)
         {
             try
             {
-                foreach (var file in new DirectoryInfo(AppData.Folder).GetFiles(OpenedName + "*.json").OrderByDescending(f => f.LastWriteTimeUtc).Skip(keep))
+                foreach (var file in new DirectoryInfo(AppData.Folder).GetFiles(OpenedName + "*.json").OrderByDescending(f => f.LastWriteTimeUtc).Where((f, i) => i >= keep || Outdated(f.LastWriteTimeUtc)))
                     Delete(file.FullName);
             }
             catch (IOException ex) { Log.Write(ex); }
