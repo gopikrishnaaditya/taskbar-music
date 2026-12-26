@@ -84,7 +84,7 @@ namespace TaskbarMusic
                 file = FileOf(key);
                 if (Opened(key) && text.Length > LargestOpened) { File.Delete(file); return; } // or an older copy would stay
                 File.WriteAllText(file, text, new UTF8Encoding(false));
-                if (Opened(key)) DeleteOpened(MostOpened);
+                DeleteOpened(MostOpened);
             }
             catch (IOException ex) { Log.Write(ex); if (file != null && Opened(key)) Delete(file); } // it may be half written
             catch (UnauthorizedAccessException ex) { Log.Write(ex); }
