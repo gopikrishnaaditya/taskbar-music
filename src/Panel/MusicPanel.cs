@@ -487,13 +487,14 @@ namespace TaskbarMusic
             var item = opened; // Back must bring back this page's own cover too
             current = () => { opened = item; ShowRequest(heading, name, args); };
             int id = ++loadId;
-            if (link.Player == null)
+            var player = link.Player;
+            if (player == null)
             {
                 Message("Your mixes, playlists, search and lyrics can play right here in the widget.", "Use YouTube Music here", () => Settings.UsePlayer(true));
                 return;
             }
             string song = media.Id, key = PageCache.Key(name, args, song);
-            var kept = PageCache.Get(key, link.Player);
+            var kept = PageCache.Get(key, player);
             if (kept != null)
             {
                 ShowData(kept.Data, name);
@@ -501,14 +502,36 @@ namespace TaskbarMusic
                 if (kept.Fresh) { if (name == "home") Warm(); return; }
             }
             // Refreshing a page that is already on screen should not flash.
-            bool empty = kept == null && (shownPage != name || shownAccount != link.Player.Account || name == "browse" || name == "search");
+            bool empty = kept == null && (shownPage != name || shownAccount != player.Account || name == "browse" || name == "search");
+            bool showedPartial = false, finished = false, sawVisible = IsVisible;
+            int shownSections = 0;
+            string partialText = null;
+            DependencyPropertyChangedEventHandler onVisible = (s, e) => { if ((bool)e.NewValue) sawVisible = true; };
+            IsVisibleChanged += onVisible;
+            Action<Dictionary<string, object>> onPart = null;
+            if (name == "home" && kept == null)
+            {
+                onPart = part =>
+                {
+                    if (finished || showedPartial || id != loadId || link.Player != player) return;
+                    if (Json.Text(part, "account") != player.Account) return;
+                    if (sawVisible && !IsVisible) return;
+                    int count = Json.List(part, "sections").Count();
+                    if (count == 0) return;
+                    ShowData(part, name);
+                    showedPartial = true;
+                    shownSections = count;
+                    partialText = Json.Write(part);
+                };
+            }
             try
             {
-                var asked = link.Request(name, args);
+                var asked = link.Request(name, args, onPart);
                 // An answer that is nearly there needs no placeholder.
-                if (empty && link.Player.Ready) await Task.WhenAny(asked, Task.Delay(90));
-                if (empty && id == loadId && !asked.IsCompleted) Skeleton(name);
+                if (empty && player.Ready) await Task.WhenAny(asked, Task.Delay(90));
+                if (empty && id == loadId && !asked.IsCompleted && !showedPartial) Skeleton(name);
                 var data = await asked;
+                finished = true;
                 var lists = Json.Object(data, "playlists"); // Home brings them along
                 data.Remove("playlists");
                 if (lists != null)
@@ -516,19 +539,34 @@ namespace TaskbarMusic
                     lists["account"] = Json.Text(data, "account");
                     PageCache.Put("playlists", lists, link.Player);
                 }
+                bool incomplete = Json.Flag(data, "partial");
                 // The player may have moved on to another song meanwhile.
-                bool changed = PageCache.Put(name == "lyrics" ? PageCache.Key(name, args, Json.Text(data, "id")) : key, data, link.Player);
-                if (id != loadId) return;
-                loadedAt = DateTime.Now;
+                bool changed = incomplete || PageCache.Put(name == "lyrics" ? PageCache.Key(name, args, Json.Text(data, "id")) : key, data, link.Player);
+                if (id != loadId || link.Player != player || Json.Text(data, "account") != player.Account) return;
+                if (sawVisible && !IsVisible) return;
                 // Never swap what you are pointing at or have scrolled to; the new version is there next time.
-                bool inUse = kept != null && (body.IsMouseOver || body.IsKeyboardFocusWithin || scroll.VerticalOffset > (EffectiveCompact && hasBig ? Travel : 0) + 4);
-                if (kept == null || changed && !inUse) ShowData(data, name);
-                if (name == "home") Warm();
+                bool inUse = (kept != null || showedPartial) && (body.IsMouseOver || body.IsKeyboardFocusWithin || smoothScrolling || scroll.VerticalOffset > (EffectiveCompact && hasBig ? Travel : 0) + 4);
+                if (incomplete)
+                {
+                    if (kept == null && (!showedPartial || Json.List(data, "sections").Count() > shownSections && !inUse)) ShowData(data, name);
+                }
+                else
+                {
+                    bool samePartial = showedPartial && Json.Write(data) == partialText;
+                    if (kept == null && !showedPartial || changed && !inUse && !samePartial) ShowData(data, name);
+                    if (kept == null && !showedPartial || !inUse || !changed) loadedAt = DateTime.Now;
+                    if (name == "home") Warm();
+                }
             }
             catch (Exception ex)
             {
-                if (id == loadId && kept == null) Failed(ex, "Try again");
-                else if (kept != null) Log.Info("Still showing the last " + name + ": " + ex.Message);
+                finished = true;
+                if (id == loadId && kept == null && !showedPartial) Failed(ex, "Try again");
+                else if (kept != null || showedPartial) Log.Info("Still showing the last " + name + ": " + ex.Message);
+            }
+            finally
+            {
+                IsVisibleChanged -= onVisible;
             }
         }
 

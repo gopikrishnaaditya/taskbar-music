@@ -10,6 +10,7 @@ namespace TaskbarMusic
     class PlayerLink
     {
         readonly Dictionary<int, TaskCompletionSource<Dictionary<string, object>>> pending = new Dictionary<int, TaskCompletionSource<Dictionary<string, object>>>();
+        readonly Dictionary<int, Action<Dictionary<string, object>>> partials = new Dictionary<int, Action<Dictionary<string, object>>>();
         int nextId;
 
         public BuiltInPlayer Player { get; private set; }
@@ -61,6 +62,7 @@ namespace TaskbarMusic
             State = new Dictionary<string, object>();
             foreach (var p in pending.Values.ToList()) p.TrySetException(new InvalidOperationException("YouTube Music was reloading. Try again."));
             pending.Clear();
+            partials.Clear();
             RaiseState();
         }
 
@@ -84,9 +86,17 @@ namespace TaskbarMusic
                 RaiseState();
                 if (moved) RaiseChanged();
             }
+            else if (type == "partial")
+            {
+                int id = (int)Json.Number(m, "id");
+                Action<Dictionary<string, object>> onPart;
+                if (!partials.TryGetValue(id, out onPart)) return;
+                onPart(Json.Object(m, "data") ?? new Dictionary<string, object>());
+            }
             else if (type == "result")
             {
                 int id = (int)Json.Number(m, "id");
+                partials.Remove(id);
                 TaskCompletionSource<Dictionary<string, object>> done;
                 if (!pending.TryGetValue(id, out done)) return;
                 pending.Remove(id);
@@ -101,7 +111,7 @@ namespace TaskbarMusic
             if (Player != null) Player.Post(Json.Write(new Dictionary<string, object> { { "type", "command" }, { "name", name }, { "value", value } }), true);
         }
 
-        public async Task<Dictionary<string, object>> Request(string name, Dictionary<string, object> args = null)
+        public async Task<Dictionary<string, object>> Request(string name, Dictionary<string, object> args = null, Action<Dictionary<string, object>> onPart = null)
         {
             var player = Player;
             if (player == null) throw new InvalidOperationException("The built-in player is switched off.");
@@ -109,10 +119,12 @@ namespace TaskbarMusic
             int id = ++nextId;
             var done = new TaskCompletionSource<Dictionary<string, object>>();
             pending[id] = done;
+            if (onPart != null) partials[id] = onPart;
             player.Post(Json.Write(new Dictionary<string, object> { { "type", "request" }, { "id", id }, { "name", name }, { "args", args } }), name == "play");
             if (await Task.WhenAny(done.Task, Task.Delay(12000)) != done.Task)
             {
                 pending.Remove(id);
+                partials.Remove(id);
                 throw new TimeoutException("YouTube Music took too long to answer.");
             }
             return await done.Task;
