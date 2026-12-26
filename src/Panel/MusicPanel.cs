@@ -791,11 +791,11 @@ namespace TaskbarMusic
 
         static async void Fill(Border b, string url, int pixels)
         {
-            b.Tag = pixels;
             var loading = Images.Load(url, pixels);
             bool late = !loading.IsCompleted;
             var image = await loading;
-            if (image == null || !pixels.Equals(b.Tag)) return; // or a sharper one was asked for meanwhile
+            if (image == null || b.Tag is int && (int)b.Tag >= pixels) return; // or it already has one as sharp
+            b.Tag = pixels;
             var picture = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
             if (!late || !SystemParameters.ClientAreaAnimation) { b.Background = picture; b.Child = null; return; }
             // Fades in over the grey placeholder.
