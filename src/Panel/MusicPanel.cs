@@ -573,6 +573,7 @@ namespace TaskbarMusic
             ForgetLines();
             activeBars.Clear();
             skeletonElement = null;
+            ReleaseRowLists();
             body.Children.Clear();
             if (page != shownPage || page != "queue")
             {
@@ -641,7 +642,10 @@ namespace TaskbarMusic
                 // Home mixes shelves of albums and playlists: show those as cards, everything else as rows.
                 if (!songs && (name == "home" || name == "browse" && !Json.Text(opened, "browseId").StartsWith("VL"))) { AddCards(heading, items); continue; }
                 if (heading.Length > 0) body.Children.Add(Heading(heading));
-                foreach (var item in name == "home" ? items.Take(5) : items) body.Children.Add(Row(item));
+                if (name == "home")
+                    foreach (var item in items.Take(5)) body.Children.Add(Row(item));
+                else
+                    body.Children.Add(new RowListPanel(this, items));
             }
             if (!any) body.Children.Add(new TextBlock { Text = name == "queue" ? "The queue is empty. Play something first." : name == "home" ? "YouTube Music sent nothing this widget understands. It may have changed; playback should still work." : "Nothing to show here.", Foreground = soft, TextAlignment = TextAlignment.Center, Margin = new Thickness(24, 60, 24, 0) });
         }
@@ -676,10 +680,9 @@ namespace TaskbarMusic
         Button Row(Dictionary<string, object> item)
         {
             bool list = Json.Text(item, "browseId").Length > 0, now = Json.Flag(item, "current");
-            string name = Json.Text(item, "title"), sub = Json.Text(item, "subtitle"), length = Json.Text(item, "length");
+            string name = Json.Text(item, "title"), sub, length;
             // Search puts the length at the end of the subtitle; it belongs in the column on the right.
-            var tail = length.Length > 0 ? null : System.Text.RegularExpressions.Regex.Match(sub, @"\s*\u2022\s*((\d+:)?\d?\d:\d\d)$");
-            if (tail != null && tail.Success) { length = tail.Groups[1].Value; sub = sub.Substring(0, tail.Index); }
+            SplitSubtitle(item, out sub, out length);
             var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 8, 0) };
             words.Children.Add(new TextBlock { Text = name, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = now ? FontWeights.SemiBold : FontWeights.Normal, Foreground = now ? accent : ink });
             if (sub.Length > 0) words.Children.Add(new TextBlock { Text = sub, FontSize = 12, Foreground = soft, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) });
