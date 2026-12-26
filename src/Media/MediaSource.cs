@@ -19,6 +19,7 @@ namespace TaskbarMusic
         NativePlayer app;
         int loadId;
         string artKey, wantedArt;
+        string readiedId; // the song during which the next cover was, or will be, fetched
 
         public string Title = "", Artist = "", Id = "", Repeat = "NONE";
         public string Service = "";
@@ -213,6 +214,7 @@ namespace TaskbarMusic
             string url = wantedArt = Json.Text(m, "art");
             if (url != artKey) { Art = null; artKey = null; }
             Raise();
+            if (IsPlaying && Id != readiedId && Json.Text(m, "nextArt").Length > 0) ReadyNextCover(Id);
             if (url.Length == 0 || url == artKey) return;
             var image = await Images.Load(url, 544);
             if (wantedArt != url) return; // the song changed while this was loading
@@ -220,6 +222,19 @@ namespace TaskbarMusic
             Art = image;
             artKey = url;
             Raise();
+        }
+
+        // Fetches the next song's cover while this one plays, so a change of song shows no blank. It waits
+        // a few seconds, so it never gets in the way of a song that is starting or being skipped past.
+        async void ReadyNextCover(string id)
+        {
+            readiedId = id;
+            await Task.Delay(5000);
+            if (readiedId != id) return; // another song has its own turn
+            var url = Json.Text(link.State, "nextArt");
+            if (link.Player == null || !player || !link.Playing || Id != id || url.Length == 0) { readiedId = null; return; } // later, then
+            // If it fails just as that song comes on, ask again, as we would have without this.
+            if (await Images.Load(url, 544) == null && player && wantedArt == url) ShowPlayer();
         }
 
         // ---- From an app on this PC ----------------------------------------------------------------
