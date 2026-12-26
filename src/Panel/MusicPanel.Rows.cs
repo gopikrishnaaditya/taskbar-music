@@ -7,6 +7,7 @@ using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace TaskbarMusic
 {
@@ -74,6 +75,7 @@ namespace TaskbarMusic
             {
                 public Button Element;
                 public List<ScaleTransform> Bars;
+                public bool BarsActive;
                 public double Width = -1;
             }
 
@@ -86,7 +88,7 @@ namespace TaskbarMusic
             double lastWidth = -1;
             int realizedFirst = -1, realizedLast = -1;
             int pinningIndex = -1;
-            bool released, inMeasure;
+            bool released, inMeasure, peerResetQueued;
             AutomationPeer[] itemPeers;
 
             public RowListPanel(MusicPanel owner, List<Dictionary<string, object>> items)
@@ -118,15 +120,49 @@ namespace TaskbarMusic
                 {
                     var scale = entry.Bars[i];
                     scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                    owner.activeBars.Remove(scale);
+                    if (entry.BarsActive) owner.activeBars.Remove(scale);
                 }
+                entry.BarsActive = false;
                 entry.Bars = null;
+            }
+
+            void SyncEntryBars(Entry entry, bool inView)
+            {
+                if (entry.Bars == null || entry.BarsActive == inView) return;
+                if (inView)
+                {
+                    for (int i = 0; i < entry.Bars.Count; i++) owner.activeBars.Add(entry.Bars[i]);
+                    entry.BarsActive = true;
+                    owner.UpdateBarAnimations();
+                }
+                else
+                {
+                    for (int i = 0; i < entry.Bars.Count; i++)
+                    {
+                        var scale = entry.Bars[i];
+                        scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                        owner.activeBars.Remove(scale);
+                    }
+                    entry.BarsActive = false;
+                }
             }
 
             void ResetPeerChildren()
             {
                 var peer = UIElementAutomationPeer.FromElement(this) as RowListPeer;
                 if (peer != null) peer.ResetChildrenCache();
+            }
+
+            void QueueResetPeerChildren()
+            {
+                if (released || peerResetQueued) return;
+                if (!(UIElementAutomationPeer.FromElement(this) is RowListPeer)) return;
+                peerResetQueued = true;
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    peerResetQueued = false;
+                    if (!released) ResetPeerChildren();
+                }), DispatcherPriority.Loaded);
             }
 
             void EnsureHeight(double width)
@@ -255,7 +291,7 @@ namespace TaskbarMusic
                 // Keep InternalChildren sorted by item index so Tab order matches visual order.
                 int insertAt = 0;
                 foreach (var key in realized.Keys) if (key < index) insertAt++;
-                entry = new Entry { Element = button, Bars = bars };
+                entry = new Entry { Element = button, Bars = bars, BarsActive = bars != null };
                 realized[index] = entry;
                 InternalChildren.Insert(insertAt, button);
                 return entry;
@@ -310,9 +346,15 @@ namespace TaskbarMusic
                     }
                 }
 
+                foreach (var kv in realized)
+                {
+                    if (kv.Value.Bars != null)
+                        SyncEntryBars(kv.Value, kv.Key >= first && kv.Key <= last);
+                }
+
                 realizedFirst = first;
                 realizedLast = last;
-                if (changed) ResetPeerChildren();
+                if (changed) QueueResetPeerChildren();
             }
 
             static void MeasureEntry(Entry entry, double width)
